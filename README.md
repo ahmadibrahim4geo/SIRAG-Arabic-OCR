@@ -4,7 +4,7 @@
 
 <br />
 
-# SIRAG Arabic OCR v2.0 | سِرَاج للتعرف الضوئي العربي
+### SIRAG Arabic OCR v2.0 &nbsp;|&nbsp; سِرَاج للتعرف الضوئي العربي
 
 **Offline Neural Arabic OCR & 1-to-1 Spatial Page Layout Engine for Scanned Books, Classical *Turath*, and Digital PDFs**  
 **محرك عربي هجين يعمل أوفلاين 100% لتحويل الكتب والوثائق الممسوحة والرقمية إلى Word و HTML و EPUB و Markdown و PDF قابل للبحث بنفس ترتيب ونسق الصفحات الأصلي (1-إلى-1)**
