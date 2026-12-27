@@ -2,7 +2,7 @@
 ; Publisher: Ahmad Ibrahim — SIRAG Scientific Ecosystem
 
 #define MyAppName "SIRAG Arabic OCR"
-#define MyAppNameAr "سِرَاج — القارئ العربي الذكي"
+#define MyAppNameAr "سِرَاج للتعرف الضوئي العربي"
 #define MyAppVersion "2.0.0"
 #define MyAppPublisher "Ahmad Ibrahim"
 #define MyAppURL "https://huggingface.co/ahmadibrahim4geo/SIRAG-Arabic-OCR"

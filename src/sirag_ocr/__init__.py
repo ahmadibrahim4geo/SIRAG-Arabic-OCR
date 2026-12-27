@@ -6,6 +6,6 @@ Built on Apache-2.0 SiragOCR / Ketab OCR ONNX foundations and extended for the S
 from .ocr import SiragOCR
 
 APP_NAME = "SIRAG Arabic OCR"
-APP_NAME_AR = "سِرَاج — القارئ العربي الذكي"
+APP_NAME_AR = "سِرَاج للتعرف الضوئي العربي"
 __all__ = ["SiragOCR", "APP_NAME", "APP_NAME_AR", "__version__"]
 __version__ = "2.0.0"
