@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>SIRAG Arabic OCR — مراجعة الهوية البصرية والشعارات</title>
+<style>
+  :root {
+    --banner-dark: #062F28;
+    --deep-green: #0B4D2C;
+    --warm-gold: #C08A14;
+    --light-gold: #E7B94B;
+    --cream: #F8F5E9;
+    --dark-support: #1E2A24;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "Segoe UI", "Cairo", "Tajawal", Tahoma, sans-serif;
+    background: #041E19;
+    color: var(--cream);
+    line-height: 1.7;
+    padding: 28px 20px 60px;
+  }
+  .wrap { max-width: 1280px; margin: 0 auto; }
+  .hero {
+    background: var(--banner-dark);
+    border: 1.5px solid var(--warm-gold);
+    border-radius: 18px;
+    padding: 22px;
+    margin-bottom: 28px;
+  }
+  .hero img { width: 100%; border-radius: 12px; display: block; border: 1px solid rgba(231,185,75,.35); }
+  .hero-meta { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 14px; margin-top: 16px; }
+  h1 { margin: 0; font-size: 1.65rem; color: var(--light-gold); }
+  .subtitle { color: #CBE2D7; font-size: 0.98rem; margin: 4px 0 0; }
+  .swatches { display: flex; flex-wrap: wrap; gap: 8px; }
+  .swatch {
+    display: inline-flex; align-items: center; gap: 8px;
+    background: rgba(255,255,255,.06); border: 1px solid rgba(231,185,75,.3);
+    padding: 5px 11px; border-radius: 999px; font-size: 0.82rem; direction: ltr;
+  }
+  .dot { width: 14px; height: 14px; border-radius: 50%; border: 1px solid rgba(255,255,255,.35); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 22px; }
+  .card {
+    background: var(--banner-dark);
+    border: 1.5px solid rgba(192,138,20,.65);
+    border-radius: 18px;
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .card-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  .badge {
+    background: var(--deep-green); color: var(--light-gold);
+    border: 1px solid var(--warm-gold); padding: 3px 12px; border-radius: 999px;
+    font-size: 0.8rem; font-weight: 700;
+  }
+  .card h2 { margin: 0; font-size: 1.22rem; color: var(--light-gold); }
+  .desc { margin: 0; color: #D7E9E0; font-size: 0.92rem; }
+  .stage-dark, .stage-light {
+    border-radius: 14px; padding: 20px;
+    display: flex; align-items: center; justify-content: center; gap: 20px; flex-wrap: wrap;
+  }
+  .stage-dark { background: #041E19; border: 1px solid rgba(231,185,75,.25); }
+  .stage-light { background: var(--cream); border: 1px solid #D5CEB8; color: var(--dark-support); }
+  .main-logo { width: 250px; height: 250px; display: block; }
+  .sizes {
+    display: flex; align-items: flex-end; justify-content: space-around; gap: 14px;
+    background: rgba(255,255,255,.04); border-radius: 12px; padding: 14px;
+  }
+  .size-box { display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 0.78rem; color: #B4D2C5; }
+  .size-box img { display: block; border-radius: 18%; }
+  .note {
+    margin-top: 26px; background: rgba(11,77,44,.38); border: 1px solid var(--warm-gold);
+    border-radius: 14px; padding: 16px 20px; color: var(--cream); font-size: 0.95rem;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hero">
+    <img src="sirag-ocr-banner.svg" alt="SIRAG Arabic OCR Banner" />
+    <div class="hero-meta">
+      <div>
+        <h1>لوحة مراجعة شعارات SIRAG Arabic OCR (فيكتور SVG نقي 100%)</h1>
+        <p class="subtitle">مصممة هندسياً وفق دليل الهوية الرسمي لمنظومة سِرَاج (SIRAG Brand Kit) — بدون أي توهج ضبابي وبنفس شعلة وكتاب سِرَاج الأصليين</p>
+      </div>
+      <div class="swatches">
+        <span class="swatch"><span class="dot" style="background:#062F28"></span>#062F28</span>
+        <span class="swatch"><span class="dot" style="background:#0B4D2C"></span>#0B4D2C</span>
+        <span class="swatch"><span class="dot" style="background:#C08A14"></span>#C08A14</span>
+        <span class="swatch"><span class="dot" style="background:#E7B94B"></span>#E7B94B</span>
+        <span class="swatch"><span class="dot" style="background:#F8F5E9"></span>#F8F5E9</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid">
+    <!-- Concept A -->
+    <div class="card">
+      <div class="card-head">
+        <h2>مقترح A — السراج البصري الأصيل</h2>
+        <span class="badge">الأقرب لشعار سِرَاج الرسمي</span>
+      </div>
+      <p class="desc">
+        التوأم المباشر لشعار سِرَاج: نفس الشعلة والأشعة السبعة والكتاب المفتوح والفاصل الذهبي، مع تحويل الصفحتين إلى قصة OCR واضحة (سطور عربية مشكّلة ← تخطيط رقمي من عمودين وصورة) وإطار مسح ضوئي هندسي حاد.
+      </p>
+      <div class="stage-dark">
+        <img class="main-logo" src="concept-a-optical-folio.svg" alt="Concept A on dark" />
+      </div>
+      <div class="stage-light">
+        <img src="concept-a-optical-folio.svg" alt="Concept A on light" width="128" height="128" />
+        <div style="font-size:.9rem;max-width:170px"><strong>على خلفية فاتحة</strong><br/>تباين فائق وحدود حادة</div>
+      </div>
+      <div class="sizes">
+        <div class="size-box"><img src="concept-a-optical-folio.svg" width="64" height="64"/>64px</div>
+        <div class="size-box"><img src="concept-a-optical-folio.svg" width="48" height="48"/>48px</div>
+        <div class="size-box"><img src="concept-a-optical-folio.svg" width="32" height="32"/>32px</div>
+        <div class="size-box"><img src="concept-a-optical-folio.svg" width="24" height="24"/>24px</div>
+      </div>
+    </div>
+
+    <!-- Concept B -->
+    <div class="card">
+      <div class="card-head">
+        <h2>مقترح B — ختم سِرَاج البصري</h2>
+        <span class="badge">الأقوى كأيقونة سطح مكتب</span>
+      </div>
+      <p class="desc">
+        نجمة ثمانية إسلامية هندسية (ربع الحزب) بلون ذهبي حاد تحيط بشعلة سِرَاج وكتاب مفتوح مبسّط مع شريط المسح البصري — واضحة وقوية جداً حتى في أصغر مقاسات شريط مهام Windows (16px / 32px).
+      </p>
+      <div class="stage-dark">
+        <img class="main-logo" src="concept-b-geometric-seal.svg" alt="Concept B on dark" />
+      </div>
+      <div class="stage-light">
+        <img src="concept-b-geometric-seal.svg" alt="Concept B on light" width="128" height="128" />
+        <div style="font-size:.9rem;max-width:170px"><strong>على خلفية فاتحة</strong><br/>هوية مؤسسية راسخة</div>
+      </div>
+      <div class="sizes">
+        <div class="size-box"><img src="concept-b-geometric-seal.svg" width="64" height="64"/>64px</div>
+        <div class="size-box"><img src="concept-b-geometric-seal.svg" width="48" height="48"/>48px</div>
+        <div class="size-box"><img src="concept-b-geometric-seal.svg" width="32" height="32"/>32px</div>
+        <div class="size-box"><img src="concept-b-geometric-seal.svg" width="24" height="24"/>24px</div>
+      </div>
+    </div>
+
+    <!-- Concept C -->
+    <div class="card">
+      <div class="card-head">
+        <h2>مقترح C — عدسة المخطوطات</h2>
+        <span class="badge">طابع أكاديمي ومؤسسي</span>
+      </div>
+      <p class="desc">
+        درع معماري بقوس إسلامي يتوّجه لهب سِرَاج، وبداخله صفحة مخطوطة عربية تمر عبر عدسة مسح بصرية دائرية تحوّل السطور المطبوعة إلى تخطيط رقمي نظيف من عمودين وصور.
+      </p>
+      <div class="stage-dark">
+        <img class="main-logo" src="concept-c-manuscript-lens.svg" alt="Concept C on dark" />
+      </div>
+      <div class="stage-light">
+        <img src="concept-c-manuscript-lens.svg" alt="Concept C on light" width="128" height="128" />
+        <div style="font-size:.9rem;max-width:170px"><strong>على خلفية فاتحة</strong><br/>وضوح تحريري متكامل</div>
+      </div>
+      <div class="sizes">
+        <div class="size-box"><img src="concept-c-manuscript-lens.svg" width="64" height="64"/>64px</div>
+        <div class="size-box"><img src="concept-c-manuscript-lens.svg" width="48" height="48"/>48px</div>
+        <div class="size-box"><img src="concept-c-manuscript-lens.svg" width="32" height="32"/>32px</div>
+        <div class="size-box"><img src="concept-c-manuscript-lens.svg" width="24" height="24"/>24px</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="note">
+    <strong>كيف تعتمد الشعار النهائي؟</strong> اختر المقترح المفضّل لديك (<strong>A</strong> أو <strong>B</strong> أو <strong>C</strong> — أو أخبرني بأي تعديل محدد تريده)، وسأعتمده فوراً في <code>assets/branding/sirag-ocr-emblem.svg</code> وأحدّث البانر والأيقونة <code>.ico</code> وشاشة البداية لـ <strong>SIRAG Arabic OCR</strong>.
+  </div>
+</div>
+</body>
+</html>

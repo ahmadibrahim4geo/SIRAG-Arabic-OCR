@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="SIRAG Arabic OCR — Concept C: Manuscript Optical Lens">
+  <title>SIRAG Arabic OCR — Concept C (Manuscript Optical Lens)</title>
+  <!-- Official SIRAG Brand Palette ONLY: #062F28, #0B4D2C, #C08A14, #E7B94B, #F8F5E9, #1E2A24 -->
+  <!-- Solid Deep Dark Emerald Backdrop -->
+  <rect x="0" y="0" width="1024" height="1024" rx="188" fill="#062F28"/>
+
+  <!-- ARCHITECTURAL ISLAMIC POINTED-ARCH SHIELD FRAME -->
+  <path fill="#0B4D2C" stroke="#C08A14" stroke-width="10" d="
+    M512,72
+    C620,134 794,160 854,234
+    V666
+    C854,804 714,904 512,952
+    C310,904 170,804 170,666
+    V234
+    C230,160 404,134 512,72 Z
+  "/>
+  <path fill="none" stroke="#E7B94B" stroke-width="3" stroke-opacity="0.55" d="
+    M512,96
+    C610,152 770,176 828,244
+    V658
+    C828,784 698,876 512,922
+    C326,876 196,784 196,658
+    V244
+    C254,176 414,152 512,96 Z
+  "/>
+
+  <!-- AUTHENTIC OFFICIAL SIRAG FLAME & 5 CRISP RAYS AT TOP CROWN -->
+  <g transform="translate(154 114) scale(0.57)">
+    <path fill="#E7B94B" fill-rule="evenodd" d="
+      M626,22 L624,25 L623,39 L622,40 L621,78 L620,79 L620,107 L625,111 L629,111 L631,110 L634,106 L634,93 L633,92 L633,64 L632,63 L631,35 L630,34 L629,24 L628,22 Z
+      M505,80 L505,83 L554,147 L558,149 L562,148 L566,144 L566,140 L560,132 L555,128 L510,82 L507,80 Z
+      M748,80 L746,80 L729,96 L688,138 L687,143 L689,147 L695,149 L705,140 L711,131 L717,125 L726,112 L743,91 L749,82 Z
+      M443,161 L443,163 L445,165 L455,171 L466,176 L481,185 L495,192 L499,193 L501,195 L520,204 L522,206 L527,206 L529,205 L532,200 L532,197 L528,192 L523,191 L495,179 L487,177 L484,175 L458,166 L455,164 Z
+      M810,162 L808,161 L784,169 L766,177 L758,179 L755,181 L738,187 L733,190 L726,192 L722,195 L721,200 L723,204 L726,206 L733,205 L739,201 L800,170 L808,165 Z
+      M614,130 L617,136 L620,146 L620,150 L621,151 L621,163 L620,164 L619,173 L616,179 L616,181 L610,192 L602,202 L570,233 L561,244 L551,261 L548,271 L548,275 L547,276 L547,292 L548,293 L549,302 L554,314 L565,329 L573,336 L585,344 L596,349 L598,349 L591,342 L585,334 L578,318 L578,314 L577,313 L577,298 L578,297 L579,290 L587,275 L599,261 L621,242 L639,224 L649,209 L654,193 L654,178 L649,164 L641,152 L624,136 Z
+      M665,196 L665,215 L664,216 L664,221 L657,241 L642,261 L612,288 L604,299 L600,308 L599,317 L598,318 L599,330 L605,342 L612,349 L611,342 L610,341 L610,331 L612,324 L616,317 L626,306 L654,287 L668,272 L673,263 L673,261 L675,259 L676,260 L676,266 L677,267 L677,285 L676,286 L676,291 L675,292 L674,300 L666,318 L661,324 L655,334 L647,342 L641,350 L654,346 L668,339 L679,331 L691,319 L697,310 L703,295 L703,291 L704,290 L704,284 L705,283 L705,276 L704,275 L704,268 L703,267 L702,259 L700,256 L697,246 L693,240 L689,231 Z
+    "/>
+  </g>
+
+  <!-- UPRIGHT CLASSICAL ARABIC MANUSCRIPT FOLIO PAGE (#F8F5E9) -->
+  <rect x="292" y="340" width="440" height="500" rx="22" fill="#F8F5E9" stroke="#C08A14" stroke-width="10"/>
+  <!-- Gold Illuminated Manuscript Rubric Header Bar -->
+  <rect x="330" y="378" width="364" height="24" rx="6" fill="#C08A14"/>
+  <!-- Gold Ribbon Bookmark -->
+  <polygon fill="#C08A14" points="650,340 694,340 694,432 672,412 650,432"/>
+
+  <!-- UPPER FOLIO: Printed Arabic Ink Lines (Pre-scan) -->
+  <g fill="#1E2A24">
+    <rect x="330" y="432" width="364" height="16" rx="4"/>
+    <rect x="372" y="466" width="322" height="16" rx="4"/>
+    <rect x="330" y="500" width="364" height="16" rx="4"/>
+  </g>
+
+  <!-- LOWER FOLIO: Clean Structured 2-Column Digital Layout Output -->
+  <g>
+    <!-- Right Column (Arabic RTL Text Blocks) -->
+    <rect x="528" y="692" width="166" height="16" rx="4" fill="#0B4D2C"/>
+    <rect x="528" y="724" width="166" height="16" rx="4" fill="#0B4D2C"/>
+    <rect x="564" y="756" width="130" height="16" rx="4" fill="#0B4D2C"/>
+    <rect x="528" y="788" width="166" height="16" rx="4" fill="#0B4D2C"/>
+    <!-- Left Column (Figure + Caption Block) -->
+    <rect x="330" y="692" width="174" height="72" rx="6" fill="#0B4D2C"/>
+    <polygon fill="#E7B94B" points="346,752 384,712 414,736 446,706 488,752"/>
+    <rect x="348" y="782" width="138" height="14" rx="4" fill="#C08A14"/>
+    <!-- Column Center Rule -->
+    <rect x="514" y="688" width="4" height="120" fill="#C08A14"/>
+  </g>
+
+  <!-- CIRCULAR GOLDEN OPTICAL SCANNING APERTURE / LENS -->
+  <circle cx="512" cy="596" r="142" fill="#062F28" stroke="#E7B94B" stroke-width="18"/>
+  <circle cx="512" cy="596" r="118" fill="#F8F5E9" stroke="#C08A14" stroke-width="4"/>
+
+  <!-- Inside Lens: High-Contrast Precision 2-Column Recognition Grid -->
+  <g>
+    <!-- Precision optical grid hairlines -->
+    <line x1="512" y1="490" x2="512" y2="702" stroke="#C08A14" stroke-width="4" stroke-dasharray="10 8"/>
+    <rect x="424" y="534" width="72" height="18" rx="4" fill="#0B4D2C"/>
+    <rect x="528" y="534" width="72" height="18" rx="4" fill="#0B4D2C"/>
+    <rect x="414" y="568" width="82" height="18" rx="4" fill="#0B4D2C"/>
+    <rect x="528" y="568" width="82" height="18" rx="4" fill="#0B4D2C"/>
+    <rect x="424" y="630" width="72" height="18" rx="4" fill="#0B4D2C"/>
+    <rect x="528" y="630" width="72" height="18" rx="4" fill="#0B4D2C"/>
+  </g>
+
+  <!-- Crisp Horizontal Scan Bar + 4 Cardinal Crosshair Ticks -->
+  <rect x="252" y="592" width="520" height="10" rx="5" fill="#E7B94B"/>
+  <g fill="#E7B94B">
+    <rect x="505" y="438" width="14" height="32" rx="3"/>
+    <rect x="505" y="722" width="14" height="32" rx="3"/>
+    <rect x="354" y="589" width="32" height="14" rx="3"/>
+    <rect x="638" y="589" width="32" height="14" rx="3"/>
+  </g>
+</svg>

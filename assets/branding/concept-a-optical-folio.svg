@@ -1,0 +1,143 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="SIRAG Arabic OCR — Concept A: Authentic SIRAG Optical Folio">
+  <title>SIRAG Arabic OCR — Concept A (Optical Folio)</title>
+  <!-- Official SIRAG Brand Palette ONLY: #062F28, #0B4D2C, #C08A14, #E7B94B, #F8F5E9, #1E2A24 -->
+  <!-- Solid Deep Dark Emerald App Icon Backdrop (generous >= 5% clear space, zero glow) -->
+  <rect x="0" y="0" width="1024" height="1024" rx="188" fill="#062F28"/>
+  <!-- Subtle crisp inner hairline architectural frame -->
+  <rect x="34" y="34" width="956" height="956" rx="160" fill="none" stroke="#C08A14" stroke-width="4" stroke-opacity="0.45"/>
+
+  <!-- Precision Optical Viewfinder Corner Brackets framing the SIRAG Open Book -->
+  <g fill="none" stroke="#E7B94B" stroke-width="18" stroke-linecap="square" stroke-linejoin="miter">
+    <!-- Top-left corner -->
+    <path d="M118 456 V362 H212"/>
+    <!-- Top-right corner -->
+    <path d="M812 362 H906 V456"/>
+    <!-- Bottom-left corner -->
+    <path d="M118 776 V870 H212"/>
+    <!-- Bottom-right corner -->
+    <path d="M812 870 H906 V776"/>
+  </g>
+  <!-- Corner optical alignment ticks -->
+  <g fill="#C08A14">
+    <rect x="108" y="608" width="20" height="14" rx="2"/>
+    <rect x="896" y="608" width="20" height="14" rx="2"/>
+  </g>
+
+  <!-- AUTHENTIC OFFICIAL SIRAG FLAME, 7 SHARP RAYS & LAMP PEDESTAL (exact geometry from SIRAG Brand Kit) -->
+  <g transform="translate(81 92) scale(0.69)">
+    <!-- 7 crisp geometric sun-rays + sculpted dual-tongue SIRAG flame + lamp bars -->
+    <path fill="#E7B94B" fill-rule="evenodd" d="
+      M626,22 L624,25 L623,39 L622,40 L621,78 L620,79 L620,107 L625,111 L629,111 L631,110 L634,106 L634,93 L633,92 L633,64 L632,63 L631,35 L630,34 L629,24 L628,22 Z
+      M505,80 L505,83 L554,147 L558,149 L562,148 L566,144 L566,140 L560,132 L555,128 L510,82 L507,80 Z
+      M748,80 L746,80 L729,96 L688,138 L687,143 L689,147 L695,149 L705,140 L711,131 L717,125 L726,112 L743,91 L749,82 Z
+      M443,161 L443,163 L445,165 L455,171 L466,176 L481,185 L495,192 L499,193 L501,195 L520,204 L522,206 L527,206 L529,205 L532,200 L532,197 L528,192 L523,191 L495,179 L487,177 L484,175 L458,166 L455,164 Z
+      M810,162 L808,161 L784,169 L766,177 L758,179 L755,181 L738,187 L733,190 L726,192 L722,195 L721,200 L723,204 L726,206 L733,205 L739,201 L800,170 L808,165 Z
+      M519,259 L519,255 L516,251 L449,253 L448,254 L429,255 L426,257 L428,259 L442,260 L443,261 L477,262 L478,263 L498,263 L499,264 L514,264 L516,263 Z
+      M734,259 L735,261 L739,264 L754,264 L755,263 L775,263 L776,262 L793,262 L794,261 L820,260 L821,259 L825,259 L827,257 L823,255 L807,254 L806,253 L738,251 L735,254 Z
+      M614,130 L617,136 L620,146 L620,150 L621,151 L621,163 L620,164 L619,173 L616,179 L616,181 L610,192 L602,202 L570,233 L561,244 L551,261 L548,271 L548,275 L547,276 L547,292 L548,293 L549,302 L554,314 L565,329 L573,336 L585,344 L596,349 L598,349 L591,342 L585,334 L578,318 L578,314 L577,313 L577,298 L578,297 L579,290 L587,275 L599,261 L621,242 L639,224 L649,209 L654,193 L654,178 L649,164 L641,152 L624,136 Z
+      M665,196 L665,215 L664,216 L664,221 L657,241 L642,261 L612,288 L604,299 L600,308 L599,317 L598,318 L599,330 L605,342 L612,349 L611,342 L610,341 L610,331 L612,324 L616,317 L626,306 L654,287 L668,272 L673,263 L673,261 L675,259 L676,260 L676,266 L677,267 L677,285 L676,286 L676,291 L675,292 L674,300 L666,318 L661,324 L655,334 L647,342 L641,350 L654,346 L668,339 L679,331 L691,319 L697,310 L703,295 L703,291 L704,290 L704,284 L705,283 L705,276 L704,275 L704,268 L703,267 L702,259 L700,256 L697,246 L693,240 L689,231 Z
+    "/>
+    <!-- Warm Gold Lamp Rim & Neck -->
+    <path fill="#C08A14" d="
+      M537,366 L539,372 L546,375 L708,375 L712,373 L715,369 L715,363 L710,359 L542,359 L538,362 L538,365 Z
+      M590,431 L590,436 L594,440 L658,440 L663,436 L663,430 L659,427 L594,427 L592,428 Z
+    "/>
+    <!-- Deep Forest Green Lamp Chalice -->
+    <path fill="#0B4D2C" d="M551,383 L589,420 L662,420 L663,419 L664,420 L701,383 Z"/>
+  </g>
+
+  <!-- SCULPTED OPEN BOOK (Clean Architectural Symmetry matching SIRAG Emblem DNA) -->
+  <!-- Outer Deep Forest Green Book Covers (#0B4D2C) -->
+  <path fill="#0B4D2C" d="
+    M512,790
+    C432,744 316,736 176,772
+    L232,462
+    C348,434 452,452 512,506
+    C572,452 676,434 792,462
+    L848,772
+    C708,736 592,744 512,790 Z
+  "/>
+
+  <!-- Warm Gold Curved Lower Binding Arch (#C08A14) -->
+  <path fill="#C08A14" d="
+    M512,806
+    C436,758 318,750 184,784
+    L190,758
+    C324,724 440,736 512,782
+    C584,736 700,724 834,758
+    L840,784
+    C706,750 588,758 512,806 Z
+  "/>
+
+  <!-- Left Cream Page (Structured 1-to-1 Digital Layout Output) -->
+  <path fill="#F8F5E9" d="
+    M502,750
+    C430,708 326,700 206,728
+    L250,470
+    C352,446 444,462 502,516 Z
+  "/>
+
+  <!-- Right Cream Page (Scanned Arabic RTL Manuscript Input) -->
+  <path fill="#F8F5E9" d="
+    M522,750
+    C594,708 698,700 818,728
+    L774,470
+    C672,446 580,462 522,516 Z
+  "/>
+
+  <!-- Center Book Spine Shadow -->
+  <rect x="506" y="512" width="12" height="240" rx="6" fill="#0B4D2C"/>
+
+  <!-- Warm Gold Ribbon Bookmark on Top-Right Page (Official SIRAG Signature) -->
+  <polygon fill="#C08A14" points="704,458 742,464 746,530 723,512 700,530"/>
+
+  <!-- RIGHT PAGE CONTENT: Printed Arabic Manuscript Lines + Tashkeel Accents (Input) -->
+  <g fill="#0B4D2C">
+    <!-- Chapter title bar -->
+    <path d="M554,536 Q616,516 680,520 L682,534 Q616,530 554,550 Z"/>
+    <!-- Printed Arabic text lines -->
+    <path d="M548,572 Q634,548 754,560 L756,572 Q634,560 548,584 Z"/>
+    <path d="M548,604 Q636,580 760,592 L762,604 Q636,592 548,616 Z"/>
+    <path d="M548,636 Q638,612 766,624 L768,636 Q638,624 548,648 Z"/>
+    <path d="M548,668 Q640,644 772,656 L774,668 Q640,656 548,680 Z"/>
+    <path d="M548,700 Q612,680 688,684 L690,696 Q612,692 548,712 Z"/>
+  </g>
+  <!-- Crisp Gold Tashkeel / Diacritic Marks above Arabic lines -->
+  <g fill="#C08A14">
+    <rect x="646" y="508" width="22" height="6" rx="2" transform="rotate(-12 657 511)"/>
+    <circle cx="596" cy="518" r="5"/>
+    <rect x="708" y="546" width="20" height="5" rx="2" transform="rotate(-10 718 548)"/>
+  </g>
+
+  <!-- LEFT PAGE CONTENT: Structured 1-to-1 Two-Column Digital Blocks & Figure Wireframe (Output) -->
+  <g>
+    <!-- Gold Heading Bar -->
+    <path fill="#C08A14" d="M356,506 Q424,504 476,528 L476,542 Q424,518 354,520 Z"/>
+    <!-- Structured Figure Frame (top-left column) -->
+    <polygon fill="#0B4D2C" points="266,534 364,524 356,598 256,608"/>
+    <polygon fill="#E7B94B" points="274,596 300,562 320,580 338,556 350,588"/>
+    <circle cx="290" cy="548" r="7" fill="#F8F5E9"/>
+    <!-- Structured Right-Col Digital Lines beside Figure -->
+    <g fill="#0B4D2C">
+      <polygon points="380,536 476,554 476,566 378,548"/>
+      <polygon points="376,562 476,580 476,592 374,574"/>
+      <polygon points="372,588 476,606 476,618 370,600"/>
+    </g>
+    <!-- Bottom 2-column Structured Text Blocks -->
+    <g fill="#1E2A24">
+      <polygon points="252,626 352,616 350,628 250,638"/>
+      <polygon points="248,652 348,642 346,654 246,664"/>
+      <polygon points="244,678 326,670 324,682 242,690"/>
+      <polygon points="370,622 476,640 476,652 368,634"/>
+      <polygon points="366,648 476,666 476,678 364,660"/>
+      <polygon points="362,674 446,688 446,700 360,686"/>
+    </g>
+  </g>
+
+  <!-- RAZOR-SHARP HORIZONTAL OPTICAL SCAN BAR (Zero Glow, Architectural Precision) -->
+  <rect x="148" y="611" width="728" height="8" rx="4" fill="#E7B94B"/>
+  <rect x="148" y="611" width="728" height="3" rx="1.5" fill="#F8F5E9" fill-opacity="0.75"/>
+  <!-- Center optical lock diamond on spine -->
+  <polygon fill="#E7B94B" stroke="#062F28" stroke-width="5" points="512,596 530,615 512,634 494,615"/>
+  <circle cx="512" cy="615" r="5" fill="#062F28"/>
+</svg>

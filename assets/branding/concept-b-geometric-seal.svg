@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="SIRAG Arabic OCR — Concept B: Geometric Optical Seal">
+  <title>SIRAG Arabic OCR — Concept B (Geometric Optical Seal)</title>
+  <!-- Official SIRAG Brand Palette ONLY: #062F28, #0B4D2C, #C08A14, #E7B94B, #F8F5E9, #1E2A24 -->
+  <!-- Solid Deep Dark Emerald App Icon Backdrop -->
+  <rect x="0" y="0" width="1024" height="1024" rx="200" fill="#062F28"/>
+
+  <!-- ISLAMIC 8-POINT GEOMETRIC STAR (RUB EL HIZB) PRECISION SEAL -->
+  <!-- Outer Warm Gold Interlocking Squares -->
+  <rect x="200" y="200" width="624" height="624" rx="28" fill="#0B4D2C" stroke="#C08A14" stroke-width="18"/>
+  <rect x="200" y="200" width="624" height="624" rx="28" fill="#0B4D2C" stroke="#E7B94B" stroke-width="18" transform="rotate(45 512 512)"/>
+  <!-- Inner Clean Deep Emerald Octagonal Core -->
+  <polygon fill="#062F28" stroke="#C08A14" stroke-width="8" points="
+    512,132 678,200 746,366 746,658 678,824 512,892 346,824 278,658 278,366 346,200
+  " opacity="0.0"/>
+  <circle cx="512" cy="512" r="326" fill="#062F28" stroke="#E7B94B" stroke-width="10"/>
+  <circle cx="512" cy="512" r="298" fill="#0B4D2C" stroke="#C08A14" stroke-width="4"/>
+
+  <!-- PRECISION OPTICAL APERTURE RETICLE TICKS (N / S / E / W) -->
+  <g fill="#E7B94B">
+    <rect x="210" y="504" width="38" height="16" rx="3"/>
+    <rect x="776" y="504" width="38" height="16" rx="3"/>
+    <rect x="504" y="776" width="16" height="38" rx="3"/>
+  </g>
+
+  <!-- AUTHENTIC OFFICIAL SIRAG GOLDEN FLAME (Boldly Sculpted at Upper Apex) -->
+  <g transform="translate(88 120) scale(0.68)">
+    <path fill="#E7B94B" fill-rule="evenodd" d="
+      M614,130 L617,136 L620,146 L620,150 L621,151 L621,163 L620,164 L619,173 L616,179 L616,181 L610,192 L602,202 L570,233 L561,244 L551,261 L548,271 L548,275 L547,276 L547,292 L548,293 L549,302 L554,314 L565,329 L573,336 L585,344 L596,349 L598,349 L591,342 L585,334 L578,318 L578,314 L577,313 L577,298 L578,297 L579,290 L587,275 L599,261 L621,242 L639,224 L649,209 L654,193 L654,178 L649,164 L641,152 L624,136 Z
+      M665,196 L665,215 L664,216 L664,221 L657,241 L642,261 L612,288 L604,299 L600,308 L599,317 L598,318 L599,330 L605,342 L612,349 L611,342 L610,341 L610,331 L612,324 L616,317 L626,306 L654,287 L668,272 L673,263 L673,261 L675,259 L676,260 L676,266 L677,267 L677,285 L676,286 L676,291 L675,292 L674,300 L666,318 L661,324 L655,334 L647,342 L641,350 L654,346 L668,339 L679,331 L691,319 L697,310 L703,295 L703,291 L704,290 L704,284 L705,283 L705,276 L704,275 L704,268 L703,267 L702,259 L700,256 L697,246 L693,240 L689,231 Z
+    "/>
+    <!-- 3 Crisp Upper Rays inside the Seal Crown -->
+    <path fill="#E7B94B" d="
+      M626,56 L621,108 L633,108 L628,56 Z
+      M516,104 L558,152 L566,144 L522,96 Z
+      M736,104 L686,144 L694,152 L742,96 Z
+    "/>
+  </g>
+
+  <!-- CENTER: BOLD MINIMALIST OPEN MANUSCRIPT CHEVRON + OPTICAL SCANNER -->
+  <!-- Left & Right Ivory Folio Wings -->
+  <path fill="#F8F5E9" d="M300,454 L498,486 L498,674 L300,642 Z"/>
+  <path fill="#F8F5E9" d="M724,454 L526,486 L526,674 L724,642 Z"/>
+  <!-- Gold Spine & Base Chevron -->
+  <path fill="#C08A14" d="M294,658 L512,698 L730,658 L730,682 L512,724 L294,682 Z"/>
+  <!-- Gold Bookmark -->
+  <polygon fill="#C08A14" points="646,466 680,460 680,518 663,504 646,518"/>
+
+  <!-- Bold Minimalist OCR Lines (legible even at 24px icon size!) -->
+  <g fill="#062F28">
+    <!-- Right Wing: Printed Arabic ink bars -->
+    <polygon points="550,516 626,504 626,522 550,534"/>
+    <polygon points="550,552 696,528 696,546 550,570"/>
+    <polygon points="550,588 696,564 696,582 550,606"/>
+    <polygon points="550,624 662,606 662,624 550,642"/>
+    <!-- Left Wing: 2-column Digital Blocks -->
+    <polygon points="326,502 400,514 400,564 326,552" fill="#0B4D2C"/>
+    <polygon points="416,516 474,526 474,544 416,534"/>
+    <polygon points="416,548 474,558 474,576 416,566"/>
+    <polygon points="326,574 474,598 474,616 326,592"/>
+    <polygon points="326,606 438,624 438,642 326,624"/>
+  </g>
+
+  <!-- Crisp Horizontal Optical Scan Bar + Viewfinder Corner Brackets -->
+  <rect x="268" y="560" width="488" height="12" rx="6" fill="#E7B94B"/>
+  <g fill="none" stroke="#E7B94B" stroke-width="14" stroke-linecap="square">
+    <path d="M276 476 V428 H324"/>
+    <path d="M700 428 H748 V476"/>
+  </g>
+</svg>
