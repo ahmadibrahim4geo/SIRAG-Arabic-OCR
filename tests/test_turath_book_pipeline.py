@@ -11084,7 +11084,9 @@ def test_convert_extensionless_symlink_input_and_single_snapshot_worker_chunk(tm
     stage = tmp_path / "stage"
     (stage / "pages").mkdir(parents=True)
     (stage / "assets").mkdir(parents=True)
-    chunk_out = conv._worker_run_chunk((str(pdf_alias), canonical, str(snap_path), sha, [1], str(stage), [0], 1))
+    chunk_out = conv._worker_run_chunk(
+        (str(pdf_alias), canonical, str(snap_path), sha, [1], str(stage), [0], 1, False, "preserve")
+    )
     assert len(chunk_out) == 1
     idx, page_dict, scan_rel, gen_assets = chunk_out[0]
     assert idx == 0
