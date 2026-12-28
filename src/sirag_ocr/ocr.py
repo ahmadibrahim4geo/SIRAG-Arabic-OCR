@@ -33,11 +33,15 @@ BATCH_PIXELS = 64 * 1024
 MAX_BATCH_SIZE = 32
 RECOGNIZE_WINDOW = 64
 PAD_RIGHT = 16  # blank columns after each line, matching training
+INK_THRESHOLD = 0.30  # normalized ink (0=paper, 1=ink) above which a pixel counts as stroke
+MIN_INK_PIXELS_PER_LINE = 0.6  # minimum ink pixel count = 0.6 * line height (>= 38 px at height 64)
 FLATTEN = os.environ.get("SIRAG_OCR_FLATTEN", "1") == "1"
 UNEVEN = float(os.environ.get("SIRAG_OCR_UNEVEN", 40))  # paper brightness range that counts as uneven lighting
 INK_LEVEL = float(os.environ.get("SIRAG_OCR_INK_LEVEL", 0.5))
 GROW = float(os.environ.get("SIRAG_OCR_GROW", 0.35))  # slightly generous vertical growth for tall Arabic tashkeel
-GAP = float(os.environ.get("SIRAG_OCR_GAP", 0.18))  # allows slightly larger gap between base stroke and floating harakat
+GAP = float(
+    os.environ.get("SIRAG_OCR_GAP", 0.18)
+)  # allows slightly larger gap between base stroke and floating harakat
 FAINT = float(os.environ.get("SIRAG_OCR_FAINT", 100))
 THIN = os.environ.get("SIRAG_OCR_THIN", "1") == "1"
 
@@ -118,16 +122,29 @@ class SiragOCR:
                     kwargs["lines"] = None
         return cls(hf_hub_download(repo_id, f"models/{version}.onnx"), **kwargs)
 
-    def read(self, image: ImageLike, crop: bool = True, split: bool = True) -> str:
+    def read(self, image: ImageLike, crop: bool = True, split: bool = True, tta: bool | None = None) -> str:
         """Read the text in an image of a text line (or a short multi-line crop)."""
-        return self.read_many([image], crop=crop, split=split)[0]
+        return self.read_many([image], crop=crop, split=split, tta=tta)[0]
 
-    def read_many(self, images: Iterable[ImageLike], crop: bool = True, split: bool = True) -> list[str]:
+    def read_many(
+        self, images: Iterable[ImageLike], crop: bool = True, split: bool = True, tta: bool | None = None
+    ) -> list[str]:
         """Read many images; lines of similar width are batched together."""
-        return [r.text for r in self.recognize(images, crop=crop, split=split)]
+        return [r.text for r in self.recognize(images, crop=crop, split=split, tta=tta)]
 
-    def recognize(self, images: Iterable[ImageLike], crop: bool = True, split: bool = True) -> list[Recognition]:
-        """Like ``read_many``, with the left-to-right visual string and a confidence for each image."""
+    def recognize(
+        self, images: Iterable[ImageLike], crop: bool = True, split: bool = True, tta: bool | None = None
+    ) -> list[Recognition]:
+        """Like ``read_many``, with the left-to-right visual string and a confidence for each image.
+
+        With ``tta=True`` (max-accuracy mode) each line is scored on three contrast views (original,
+        thickened ink and thinned/fainter ink) and the view probability distributions are averaged
+        before CTC decoding; this roughly triples recognition time. ``tta=None`` follows the
+        ``SIRAG_OCR_TTA`` environment variable (``1``/``true`` enables it for every code path,
+        including whole-book conversion).
+        """
+        if tta is None:
+            tta = os.environ.get("SIRAG_OCR_TTA", "0").strip().lower() in ("1", "true", "yes", "on")
         results: list[Recognition] = []
         pending_owners: list[int] = []
         inputs: list[np.ndarray] = []
@@ -139,7 +156,7 @@ class SiragOCR:
             nonlocal buffered_cols
             if not inputs:
                 return
-            lines = self._recognize_lines(inputs)
+            lines = self._recognize_lines(inputs, tta=tta)
             for owner_idx, rec in zip(pending_owners, lines):
                 per_image_crops[owner_idx].append(rec)
             pending_owners.clear()
@@ -183,20 +200,39 @@ class SiragOCR:
             _finalize_image(open_images.pop(0))
         return results
 
-    def _recognize_lines(self, inputs: list[np.ndarray]) -> list[Recognition]:
+    def _recognize_lines(self, inputs: list[np.ndarray], tta: bool = False) -> list[Recognition]:
         results: list[Recognition] = [Recognition("", "", 0.0)] * len(inputs)
-        for batch in _batches(inputs):
-            width = _round_up(max(inputs[i].shape[1] for i in batch) + PAD_RIGHT, 4)
-            x = np.zeros((len(batch), 1, self.line_height, width), np.float32)
-            for row, i in enumerate(batch):
-                x[row, 0, :, : inputs[i].shape[1]] = inputs[i]
-            widths = np.array([inputs[i].shape[1] for i in batch], np.int64)
-            logprobs, lengths = self.session.run(None, {"image": x, "widths": widths})
+        # Blank pages, paper grain, specks and rules must never reach the CTC model: v2 can
+        # otherwise hallucinate a confident "." on an empty crop (there is no ink to decode).
+        active = [i for i, arr in enumerate(inputs) if _meaningful_ink(arr)]
+        if not active:
+            return results
+        for batch in _batches([inputs[i] for i in active]):
+            width = _round_up(max(inputs[active[i]].shape[1] for i in batch) + PAD_RIGHT, 4)
+            widths = np.array([inputs[active[i]].shape[1] for i in batch], np.int64)
+            if not tta:
+                x = np.zeros((len(batch), 1, self.line_height, width), np.float32)
+                for row, i in enumerate(batch):
+                    x[row, 0, :, : inputs[active[i]].shape[1]] = inputs[active[i]]
+                logprobs, lengths = self.session.run(None, {"image": x, "widths": widths})
+            else:
+                probs_sum: np.ndarray | None = None
+                lengths = None
+                for view_idx in range(3):
+                    x = np.zeros((len(batch), 1, self.line_height, width), np.float32)
+                    for row, i in enumerate(batch):
+                        arr = _tta_views(inputs[active[i]])[view_idx]
+                        x[row, 0, :, : arr.shape[1]] = arr
+                    lp, lengths = self.session.run(None, {"image": x, "widths": widths})
+                    p = np.exp(lp.astype(np.float64))
+                    probs_sum = p if probs_sum is None else probs_sum + p
+                assert probs_sum is not None and lengths is not None
+                logprobs = np.log(probs_sum / 3.0)
             for row, i in enumerate(batch):
                 visual, confidences = self._decode(logprobs[row, : lengths[row]])
                 visual = visual.strip()
                 confidence = float(np.mean(confidences)) if confidences else 0.0
-                results[i] = Recognition(logical_from_visual(visual).strip(), visual, confidence)
+                results[active[i]] = Recognition(logical_from_visual(visual).strip(), visual, confidence)
         return results
 
     def _decode(self, logprobs: np.ndarray) -> tuple[str, list[float]]:
@@ -216,13 +252,27 @@ class SiragOCR:
         return "".join(chars), confidences
 
 
+def _tta_views(arr: np.ndarray) -> list[np.ndarray]:
+    """Three label-preserving views of an ink line (ink=1, paper=0): original, thicker ink, thinner ink."""
+    base = arr.astype(np.float32, copy=False)
+    return [
+        base,
+        np.clip(np.power(base, 0.78), 0.0, 1.0).astype(np.float32),
+        np.clip(np.power(base, 1.30), 0.0, 1.0).astype(np.float32),
+    ]
+
+
 def preprocess(
     image: ImageLike, crop: bool = True, line_height: int = LINE_HEIGHT, max_width: int = MAX_WIDTH
 ) -> np.ndarray:
     """One line: grayscale, dark text on light paper, cropped like training lines, scaled to ``line_height``;
     ink is 1, paper is 0."""
     gray = to_gray(image)
-    gray = line_crops(gray, split=False)[0] if crop else normalize_contrast(gray, gentle=True)
+    if crop:
+        crops = line_crops(gray, split=False)
+        gray = crops[0] if crops else normalize_contrast(gray, gentle=True)
+    else:
+        gray = normalize_contrast(gray, gentle=True)
     return scale_to_height(gray, line_height, max_width)
 
 
@@ -284,6 +334,36 @@ def to_gray(image: ImageLike) -> np.ndarray:
             return scaled
         image = Image.fromarray(scaled[..., :4])
     return np.asarray(to_luma_image(image))
+
+
+def _meaningful_ink(ink_arr: np.ndarray) -> bool:
+    """Whether a normalized line (ink=1, paper=0) holds more than blank paper, a speck or a rule."""
+    if ink_arr.ndim != 2 or ink_arr.shape[1] < 2:
+        return False
+    ink = ink_arr > INK_THRESHOLD
+    min_pixels = max(12, int(round(MIN_INK_PIXELS_PER_LINE * ink_arr.shape[0])))
+    if int(ink.sum()) < min_pixels:
+        return False
+    rows = np.flatnonzero(ink.any(axis=1))
+    if rows.size <= max(2, int(round(0.06 * ink_arr.shape[0]))):
+        cols = np.flatnonzero(ink.any(axis=0))
+        if cols.size and (cols[-1] - cols[0] + 1) >= 0.5 * ink_arr.shape[1]:
+            return False
+    return True
+
+
+def _band_has_text(ink: np.ndarray, top: int, bottom: int, width: int) -> bool:
+    """Reject detector/text-band candidates that are only a speck or a horizontal rule."""
+    sub = ink[top:bottom]
+    count = int(sub.sum())
+    if count < 24:
+        return False
+    height = max(1, bottom - top)
+    cols = np.flatnonzero(sub.any(axis=0))
+    if cols.size == 0:
+        return False
+    span = int(cols[-1] - cols[0] + 1)
+    return not (height <= 6 and span >= 0.5 * width and count >= 0.5 * height * span)
 
 
 def _paper(gray: np.ndarray) -> np.ndarray:
@@ -431,7 +511,7 @@ def line_crops(
     """Cut each text line out of an image the way training lines are framed (margins ~20% of line height)."""
     g, read = normalize_contrast(gray), normalize_contrast(gray, gentle=True)
     if min(g.shape) < 4 or int(g.max()) - int(g.min()) < 25:
-        return [read]
+        return []
     blurred = g if min(g.shape) < 36 else cv2.medianBlur(g, 3)
     if int(blurred.max()) - int(blurred.min()) < 25:
         blurred = g
@@ -448,11 +528,12 @@ def line_crops(
         rows = finder_rows(boxes, ink)
         if len(rows) > len(bands) and _ink_in(boxes, ink) >= FINDER_INK:
             bands = rows
+    height, width = g.shape
+    bands = [b for b in bands if _band_has_text(ink, b[0], b[1], width)]
     if not bands:
-        return [read]
+        return []
     if not split or len(bands) == 1:
         bands = [max(bands, key=lambda r: r[1] - r[0])]
-    height, width = g.shape
     crops = []
     for i, (top, bottom) in enumerate(bands):
         cols = np.flatnonzero(ink[top:bottom].any(axis=0))
@@ -489,7 +570,7 @@ def line_crops(
             paper = int(np.percentile(crop, 90))
             crop = cv2.copyMakeBorder(crop, pad_t, pad_b, pad_l, pad_r, cv2.BORDER_CONSTANT, value=paper)
         crops.append(crop)
-    return crops or [read]
+    return crops
 
 
 def trim_margins(gray: np.ndarray, vertical: float = 0.6, horizontal: float = 1.5) -> np.ndarray:

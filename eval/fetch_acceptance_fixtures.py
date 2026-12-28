@@ -1,8 +1,9 @@
 """Reproducible, SHA-256-verified fetcher for the 5 published-score acceptance test fixtures.
 
 Downloads Salah's 4 published Misraj-DocOCR JSONLs from ``SalahALHaismawi/nuqta-ocr@9274f2a9``
-and ``sirag_ocr-v1/`` from ``SalahALHaismawi/Arabic-OCR-benchmark-predictions@85f60922``, verifying
-EVERY acceptance fixture file (4 Misraj JSONLs + all 44 ``sirag_ocr-v1`` score/prediction files)
+and ``waraqa-v1/`` from ``SalahALHaismawi/Arabic-OCR-benchmark-predictions@85f60922`` (the folder
+was renamed upstream from ``sirag_ocr-v1/`` to ``waraqa-v1/`` at that same pinned commit), verifying
+EVERY acceptance fixture file (4 Misraj JSONLs + all 44 ``waraqa-v1`` score/prediction files)
 against pinned SHA-256 digests before tests run.
 """
 
@@ -102,12 +103,12 @@ def fetch_all() -> dict[str, str]:
             HF_PRED_REPO,
             repo_type="dataset",
             revision=HF_PRED_COMMIT,
-            allow_patterns=["sirag_ocr-v1/*"],
+            allow_patterns=["waraqa-v1/*"],
         )
     )
-    w_dir = snap / "sirag_ocr-v1"
+    w_dir = snap / "waraqa-v1"
     for rel, expected in PINNED_SIRAG_OCR_V1_SHA256.items():
-        digests[f"sirag_ocr-v1/{rel}"] = _verify(w_dir / rel, expected, f"sirag_ocr-v1/{rel}")
+        digests[f"waraqa-v1/{rel}"] = _verify(w_dir / rel, expected, f"waraqa-v1/{rel}")
     return digests
 
 

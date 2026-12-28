@@ -76,7 +76,13 @@ def _is_sirag_ocr_fresh_run(run_config: dict[str, Any] | None, raw_rows: dict[st
         return False
     if run_config.get("model_family") == "sirag_ocr":
         return True
-    sirag_ocr_cfg_keys = ("reader_sha256", "models_sha256", "sirag_ocr_version", "router", "primary_misraj_serialization")
+    sirag_ocr_cfg_keys = (
+        "reader_sha256",
+        "models_sha256",
+        "sirag_ocr_version",
+        "router",
+        "primary_misraj_serialization",
+    )
     if any(k in run_config for k in sirag_ocr_cfg_keys):
         return True
     return any("model_reader_sha256" in r for r in raw_rows.values())

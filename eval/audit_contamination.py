@@ -15,7 +15,8 @@ Screens every locked benchmark item against a versioned, SHA-256-verified invent
      as a weaker sensitivity screen rather than silently discarded or conflated with primary overlap.
 
 Separately tracks:
-  - Active SiragOCR training sources (``corpus.txt``, ``stage2_train``, ``stage3_train``, ``v4_freococo``, ``v4_seemorg``)
+  - Active SiragOCR training sources (``corpus.txt``, ``stage2_train``, ``stage3_train``,
+    ``v4_freococo``, ``v4_seemorg``)
   - Validation & unmerged stage source pools (``stage2_val``, ``stage3_val``, ``stage2_lines/*``, ``stage3_lines/*``)
   - v1 development exposure from ``eval/dev_ids.json`` (``previously_evaluated`` vs ``same_book_or_cluster``)
   - Nuqta's vendored ``excluded_ids.json`` (114 PATS text overlaps) AND dataset-level upstream disclosures
@@ -529,7 +530,9 @@ def run_contamination_audit(
     reconstruct_corpus: bool = True,
     qari_seemorg_dir: Path | None = None,
 ) -> dict[str, Any]:
-    """Audit all requested locked datasets against SiragOCR training sources, dev exposure, and competitor disclosures."""
+    """Audit locked datasets against SiragOCR training sources, dev exposure, and competitor
+    disclosures.
+    """
     active_sources: list[tuple[str, Path, str]] = []
     missing_active: list[str] = []
     source_file_sha256: dict[str, str] = {}

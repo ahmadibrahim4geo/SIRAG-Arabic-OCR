@@ -36,7 +36,7 @@ def normalize_arabic_presentation_forms(text: str) -> str:
     for ch in text:
         if ch in _KEEP_CHARS:
             out.append(ch)
-        elif "\uFB50" <= ch <= "\uFDFF" or "\uFE70" <= ch <= "\uFEFF":
+        elif "\ufb50" <= ch <= "\ufdff" or "\ufe70" <= ch <= "\ufeff":
             out.append(unicodedata.normalize("NFKC", ch))
         else:
             out.append(ch)

@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import multiprocessing
 import os
 import sys
@@ -38,6 +39,7 @@ _CLI_FLAGS = frozenset(
         "--diacritics",
         "--no-crop",
         "--no-split",
+        "--tta",
         "--no-english",
     }
 )
@@ -62,18 +64,21 @@ def _ensure_utf8_streams() -> None:
             kernel32 = ctypes.windll.kernel32
             if kernel32.AttachConsole(-1):
                 if sys.stdout is None:
-                    sys.stdout = open("CONOUT$", "w", encoding="utf-8", errors="replace", buffering=1)
+                    # The attached console stream intentionally lives for the whole process lifetime.
+                    sys.stdout = open(  # noqa: SIM115
+                        "CONOUT$", "w", encoding="utf-8", errors="replace", buffering=1
+                    )
                 if sys.stderr is None:
-                    sys.stderr = open("CONOUT$", "w", encoding="utf-8", errors="replace", buffering=1)
+                    sys.stderr = open(  # noqa: SIM115
+                        "CONOUT$", "w", encoding="utf-8", errors="replace", buffering=1
+                    )
         except Exception:
             pass
     for stream_name in ("stdout", "stderr"):
         stream = getattr(sys, stream_name, None)
         if stream is not None and hasattr(stream, "reconfigure"):
-            try:
+            with contextlib.suppress(Exception):
                 stream.reconfigure(encoding="utf-8", errors="replace")
-            except Exception:
-                pass
 
 
 def _is_cli_invocation(argv: list[str]) -> bool:

@@ -174,10 +174,10 @@ class BookRenderer:
         if self.preserve_layout:
             glossary_rows = detect_bilingual_glossary_rows(p)
             if glossary_rows:
-                rows_html = "".join(
-                    f"<tr><td>{escape(ar)}</td><td>{escape(en)}</td></tr>" for ar, en in glossary_rows
+                rows_html = "".join(f"<tr><td>{escape(ar)}</td><td>{escape(en)}</td></tr>" for ar, en in glossary_rows)
+                return (
+                    f'<section class="page cols-1" data-cols="1"><table class="glossary">{rows_html}</table></section>'
                 )
-                return f'<section class="page cols-1" data-cols="1"><table class="glossary">{rows_html}</table></section>'
 
         out: list[str] = []
         lines = p.lines
@@ -288,11 +288,7 @@ class BookRenderer:
             if k in emitted_assets:
                 return
             emitted_assets.add(k)
-            if (
-                self.preserve_layout
-                and self._flow.para
-                and sentence_looks_incomplete(" ".join(self._flow.para))
-            ):
+            if self.preserve_layout and self._flow.para and sentence_looks_incomplete(" ".join(self._flow.para)):
                 deferred_assets.append(k)
                 return
             if self._flow.matn:

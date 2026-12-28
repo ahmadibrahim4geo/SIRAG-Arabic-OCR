@@ -43,7 +43,7 @@ def write_epub(
                 mime = "image/jpeg"
                 old_href = escape(quote(name, safe="/._-~"), quote=True)
                 new_href = escape(quote(out_name, safe="/._-~"), quote=True)
-                href_rewrites[f'assets/{old_href}'] = f'assets/{new_href}'
+                href_rewrites[f"assets/{old_href}"] = f"assets/{new_href}"
             else:
                 out_data = opt_data
         packed_assets.append((out_name, out_data, mime))

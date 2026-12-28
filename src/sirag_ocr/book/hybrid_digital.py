@@ -13,7 +13,6 @@ from pathlib import Path
 
 import numpy as np
 import pypdfium2 as pdfium
-from PIL import Image
 
 from .arabic_post import clean_arabic_text, normalize_arabic_presentation_forms
 from .geometry import Box

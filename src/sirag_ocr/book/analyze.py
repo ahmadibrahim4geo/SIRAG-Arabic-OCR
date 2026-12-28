@@ -222,7 +222,9 @@ def _asset_box(region: Region) -> Box:
 
 
 def _rescue_missed_gap_lines(pixels: np.ndarray, boxes: list[Box], regions: list[Region]) -> list[Box]:
-    """Conservatively rescue dark printed text lines dropped by DBNet inside wide prose gaps (e.g. heavily underlined lines)."""
+    """Conservatively rescue dark printed text lines dropped by DBNet inside wide prose gaps
+    (e.g. heavily underlined lines).
+    """
     if len(boxes) < 4:
         return boxes
     h_img, w_img = pixels.shape[:2]
@@ -332,9 +334,7 @@ def build_page(
         elif line.role == Role.FIGURE_TEXT and _FIGURE_BOTTOM_RESCUE.match(strip_diacritics(line.text or "")):
             # Rescue explicit source/caption lines accidentally grazed by the bottom edge of a map/figure box.
             owners = [b for b in asset_boxes[Role.FIGURE_TEXT] if contains_center(b, line.box)]
-            if owners and all(
-                (line.box[1] + line.box[3]) * 0.5 >= b[1] + 0.92 * max(1.0, b[3] - b[1]) for b in owners
-            ):
+            if owners and all((line.box[1] + line.box[3]) * 0.5 >= b[1] + 0.92 * max(1.0, b[3] - b[1]) for b in owners):
                 line.role = Role.BODY
     _link_captions(assets, lines, height)
     page = Page(
@@ -431,9 +431,7 @@ def _extend_code(roles: list[Role], boxes: list[Box], texts: list[str]) -> None:
 _FIGURE_BOTTOM_RESCUE = re.compile(
     r"^\s*[\(\[]?\s*(?:المصدر|المصادر|مصدر الصورة|مصدر المرئية|الشكل|شكل|صورة|خريطة|جدول)\s*[:：(]"
 )
-_NON_VERSE_LINE = re.compile(
-    r"(?:أ\s*\.\s*د|د\s*\.\s*/|^\s*(?:رئيس|عميد|وكيل|أمين|الأمين|الأستاذ)\s+|/|[0-9]{2,})"
-)
+_NON_VERSE_LINE = re.compile(r"(?:أ\s*\.\s*د|د\s*\.\s*/|^\s*(?:رئيس|عميد|وكيل|أمين|الأمين|الأستاذ)\s+|/|[0-9]{2,})")
 
 
 def _couplets(

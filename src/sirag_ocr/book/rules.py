@@ -246,7 +246,9 @@ def _page(
             j != i and (texts[j] or "").strip() and DIGITS_ONLY.match((texts[j] or "").strip()) for j in peers
         ):
             continue
-        is_page_token = bool(t and ((DIGITS_ONLY.match(t) and len(t) <= 8) or (ROMAN_PAGE_NUM.match(t) and len(t) <= 8)))
+        is_page_token = bool(
+            t and ((DIGITS_ONLY.match(t) and len(t) <= 8) or (ROMAN_PAGE_NUM.match(t) and len(t) <= 8))
+        )
         if is_page_token or (not t and boxes[i][2] - boxes[i][0] < 2.5 * hm):
             roles[i] = Role.PAGE_NUMBER
 

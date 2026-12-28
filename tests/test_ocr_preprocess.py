@@ -134,7 +134,7 @@ def test_recognize_streams_in_bounded_windows_and_caps_batch_size():
     yielded_at_first_infer: list[int] = []
     max_window_seen = 0
 
-    def _fake_recognize_lines(inputs):
+    def _fake_recognize_lines(inputs, tta=False):
         nonlocal max_window_seen
         if not yielded_at_first_infer:
             yielded_at_first_infer.append(yielded)
@@ -169,7 +169,7 @@ def test_recognize_flushes_mid_image_when_single_input_yields_many_crops(monkeyp
 
     window_sizes: list[int] = []
 
-    def _fake_recognize_lines(inputs):
+    def _fake_recognize_lines(inputs, tta=False):
         window_sizes.append(len(inputs))
         return [Recognition(f"L{idx}", f"L{idx}", 0.5) for idx in range(len(inputs))]
 
@@ -179,3 +179,97 @@ def test_recognize_flushes_mid_image_when_single_input_yields_many_crops(monkeyp
     assert len(out[0].text.splitlines()) == len(many_crops)
     assert max(window_sizes) <= RECOGNIZE_WINDOW
     assert len(window_sizes) >= 4
+
+
+def test_line_crops_rejects_blank_paper_rules_and_specks():
+    white = np.full((64, 400), 255, dtype=np.uint8)
+    uniform_gray = np.full((64, 400), 230, dtype=np.uint8)
+    rule = np.full((64, 400), 255, dtype=np.uint8)
+    rule[31:33, :] = 30
+    speck = np.full((64, 400), 255, dtype=np.uint8)
+    speck[20:24, 100:104] = 20
+
+    assert line_crops(white, split=False) == []
+    assert line_crops(uniform_gray, split=False) == []
+    assert line_crops(rule, split=False) == []
+    assert line_crops(speck, split=False) == []
+    # preprocess() must not index an empty crop list on blank input
+    assert preprocess(white, crop=True).shape[0] == 64
+
+
+def test_recognize_lines_skips_blank_inputs_and_maps_active_rows():
+    from sirag_ocr.ocr import SiragOCR
+
+    class FakeSession:
+        def __init__(self):
+            self.calls = 0
+
+        def run(self, _, feeds):
+            self.calls += 1
+            x = feeds["image"]
+            n, t = x.shape[0], x.shape[-1] // 4
+            logprobs = np.full((n, t, 3), -10.0, dtype=np.float32)
+            logprobs[:, 0, 0] = 0.0
+            logprobs[:, 1, 1] = 0.0
+            return logprobs, np.full(n, t, dtype=np.int64)
+
+    ocr = SiragOCR.__new__(SiragOCR)
+    ocr.line_height = 64
+    ocr.max_width = 2048
+    ocr.alphabet = ["ا", "ب"]
+    ocr.session = FakeSession()
+
+    blank = np.zeros((64, 80), dtype=np.float32)
+    text = np.zeros((64, 80), dtype=np.float32)
+    text[16:48, 20:60] = 1.0
+
+    out = ocr._recognize_lines([blank, text, blank])
+    assert out[0].text == "" and out[0].confidence == 0.0
+    assert out[2].text == "" and out[2].confidence == 0.0
+    assert out[1].text == "ا" and out[1].confidence == 1.0
+    assert ocr.session.calls == 1
+
+    # All-blank batches never invoke the model (v2 otherwise hallucinates "." on empty crops)
+    assert ocr._recognize_lines([blank, blank]) == [
+        out[0],
+        out[0],
+    ]
+    assert ocr.session.calls == 1
+
+
+def test_recognize_lines_tta_averages_three_views():
+    from sirag_ocr.ocr import SiragOCR, _tta_views
+
+    class FakeSession:
+        def __init__(self):
+            self.calls = 0
+            self.seen_max: list[float] = []
+
+        def run(self, _, feeds):
+            self.calls += 1
+            x = feeds["image"]
+            self.seen_max.append(float(x.max()))
+            n, t = x.shape[0], x.shape[-1] // 4
+            logprobs = np.full((n, t, 3), -10.0, dtype=np.float32)
+            logprobs[:, 0, 0] = 0.0
+            logprobs[:, 1, 1] = 0.0
+            return logprobs, np.full(n, t, dtype=np.int64)
+
+    ocr = SiragOCR.__new__(SiragOCR)
+    ocr.line_height = 64
+    ocr.max_width = 2048
+    ocr.alphabet = ["ا", "ب"]
+    ocr.session = FakeSession()
+
+    text = np.zeros((64, 80), dtype=np.float32)
+    text[16:48, 20:60] = 1.0
+    view_count = len(_tta_views(text))
+    assert view_count == 3
+    # Views are label-preserving (monotone transforms of the same ink map).
+    first, thick, thin = _tta_views(text)
+    assert np.all(thick >= first) and np.all(first >= thin)
+
+    out = ocr._recognize_lines([text], tta=True)
+    assert ocr.session.calls == 3
+    assert out[0].text == "ا"
+    assert out[0].confidence == 1.0

@@ -687,19 +687,69 @@ def split_real_lines(
     return all_real[n_val:], all_real[:n_val]
 
 
+def compute_epoch_budget(
+    real_batches_per_epoch: int,
+    steps_per_epoch: int | None,
+    grad_accum: int,
+) -> tuple[int, int]:
+    """Return ``(micro_batches_per_epoch, optimizer_steps_per_epoch)``.
+
+    With ``--data`` and no explicit ``--steps-per-epoch``, one epoch is one full pass over the
+    real dataset. Passing ``--steps-per-epoch`` sets the optimizer steps explicitly (legacy
+    synthetic-only default: 500).
+    """
+    grad_accum = max(1, grad_accum)
+    if steps_per_epoch is not None:
+        micro_per_epoch = max(1, steps_per_epoch * grad_accum)
+    elif real_batches_per_epoch > 0:
+        micro_per_epoch = max(1, real_batches_per_epoch)
+    else:
+        micro_per_epoch = 500 * grad_accum
+    steps_per_epoch_eff = max(1, math.ceil(micro_per_epoch / grad_accum))
+    return micro_per_epoch, steps_per_epoch_eff
+
+
+def selection_score(
+    val_metrics: dict[str, float] | None,
+    extra_metrics: dict[str, float] | None,
+    extra_weight: float,
+) -> float | None:
+    """Blend Strict CER of ``--val-data`` and ``--extra-val`` for checkpoint selection."""
+    if val_metrics is None and extra_metrics is None:
+        return None
+    if val_metrics is None:
+        return extra_metrics["cer_strict"]
+    if extra_metrics is None or extra_weight == 0.0:
+        return val_metrics["cer_strict"]
+    return (1.0 - extra_weight) * val_metrics["cer_strict"] + extra_weight * extra_metrics["cer_strict"]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Train or warm-start the SiragOCR Arabic line reader.")
     parser.add_argument("--base", default="v9", help="'v9' (Ketab OCR warm-start), 'scratch', or .safetensors path")
     parser.add_argument("--repo", default=AUX_HUB_REPO, help="HF repo for warm-start base weights")
     parser.add_argument("--data", type=Path, nargs="+", help="one or more folders with labels.tsv + real line images")
     parser.add_argument("--val-data", type=Path, help="primary validation folder with labels.tsv (selects best ckpt)")
-    parser.add_argument("--extra-val", type=Path, help="optional blind real-world eval folder logged each epoch")
+    parser.add_argument(
+        "--extra-val", type=Path, help="optional real-world dev folder with labels.tsv, logged each epoch"
+    )
+    parser.add_argument(
+        "--extra-val-weight",
+        type=float,
+        default=0.0,
+        help="weight of --extra-val Strict CER in checkpoint selection: 0=val only, 1=extra only, 0.5=blend",
+    )
     parser.add_argument("--synth-corpus", type=Path, help="UTF-8 text file of Arabic lines for on-the-fly rendering")
     parser.add_argument("--fonts-dir", type=Path, help="directory containing .ttf/.otf Arabic fonts")
     parser.add_argument(
         "--synth-ratio", type=float, default=1.0, help="share of synthetic microbatches when --data set"
     )
-    parser.add_argument("--steps-per-epoch", type=int, default=500, help="optimizer steps per epoch")
+    parser.add_argument(
+        "--steps-per-epoch",
+        type=int,
+        default=None,
+        help="explicit optimizer steps per epoch; default: one full pass over --data (500 for --synth-corpus only)",
+    )
     parser.add_argument("--workers", type=int, default=4, help="CPU worker processes for synthetic rendering")
     parser.add_argument("--out", type=Path, required=True, help="output .onnx path (also saves .safetensors)")
     parser.add_argument("--name", default="v1", help="version tag embedded in ONNX metadata")
@@ -725,6 +775,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if not args.data and not args.synth_corpus:
         parser.error("provide at least one of --data or --synth-corpus")
+    if not 0.0 <= args.extra_val_weight <= 1.0:
+        parser.error("--extra-val-weight must be between 0.0 and 1.0")
+    if args.steps_per_epoch is not None and args.steps_per_epoch < 1:
+        parser.error("--steps-per-epoch must be >= 1")
 
     random.seed(args.seed)
     np.random.seed(args.seed)
@@ -805,19 +859,22 @@ def main(argv: list[str] | None = None) -> int:
         )
         return m
 
-    if val_lines:
-        before = log_eval("val (before)", val_lines)
-        best_cer = before["cer_strict"]
+    before_val = log_eval("val (before)", val_lines) if val_lines else None
+    before_extra = log_eval("extra (before)", extra_lines) if extra_lines else None
+
+    selection_enabled = before_val is not None or (before_extra is not None and args.extra_val_weight > 0.0)
+    if selection_enabled:
+        before_score = selection_score(before_val, before_extra, args.extra_val_weight)
+        assert before_score is not None
+        best_cer = float(before_score)
     else:
         print(
             "[warn] no validation lines available; keeping latest trained weights each epoch "
-            "(pass --val-data to select best checkpoint by CER)",
+            "(pass --val-data, or --extra-val with --extra-val-weight > 0, to select best checkpoint by CER)",
             file=sys.stderr,
             flush=True,
         )
         best_cer = float("inf")
-    if extra_lines:
-        log_eval("extra (before)", extra_lines)
 
     best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
     use_ema = args.ema_decay > 0.0
@@ -825,13 +882,51 @@ def main(argv: list[str] | None = None) -> int:
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.01)
     real_batches_per_epoch = max(1, len(width_batches(train_real, args.max_pixels, shuffle=False))) if train_real else 0
-    micro_per_epoch = (
-        args.steps_per_epoch * args.grad_accum
-        if synth_iter is not None and not train_real
-        else max(real_batches_per_epoch, args.steps_per_epoch * args.grad_accum)
+    micro_per_epoch, steps_per_epoch_eff = compute_epoch_budget(
+        real_batches_per_epoch, args.steps_per_epoch, args.grad_accum
     )
-    total_steps = max(1, (micro_per_epoch // args.grad_accum) * args.epochs)
+    total_steps = max(1, steps_per_epoch_eff * args.epochs)
     global_step = 0
+
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    history_path = args.out.parent / f"{args.name}_history.jsonl"
+    config_path = args.out.parent / f"{args.name}_config.json"
+    history_path.write_text("", encoding="utf-8")
+
+    def _jsonable(value):
+        if isinstance(value, Path):
+            return str(value)
+        if isinstance(value, (list, tuple)):
+            return [_jsonable(item) for item in value]
+        if isinstance(value, dict):
+            return {str(k): _jsonable(v) for k, v in value.items()}
+        return value
+
+    config_record = {
+        "args": {k: _jsonable(v) for k, v in vars(args).items()},
+        "params_millions": round(n_params, 3),
+        "alphabet_size": len(alphabet),
+        "device": device,
+        "train_real": len(train_real),
+        "val_lines": len(val_lines),
+        "extra_val_lines": len(extra_lines),
+        "real_batches_per_epoch": real_batches_per_epoch,
+        "micro_batches_per_epoch": micro_per_epoch,
+        "optimizer_steps_per_epoch": steps_per_epoch_eff,
+        "passes_over_data_per_epoch": (round(micro_per_epoch / real_batches_per_epoch, 3) if train_real else None),
+        "total_optimizer_steps": total_steps,
+        "selection_enabled": selection_enabled,
+        "extra_val_weight": args.extra_val_weight,
+    }
+    config_path.write_text(json.dumps(config_record, ensure_ascii=False, indent=2), encoding="utf-8")
+    pass_info = (
+        f" ({micro_per_epoch / real_batches_per_epoch:.2f} passes over {len(train_real)} lines)" if train_real else ""
+    )
+    print(
+        f"epoch budget: {micro_per_epoch} micro-batches{pass_info}, "
+        f"{steps_per_epoch_eff} optimizer steps/epoch, {total_steps} total steps",
+        flush=True,
+    )
 
     def set_lr(step: int) -> float:
         if step < args.warmup_steps:
@@ -880,10 +975,10 @@ def main(argv: list[str] | None = None) -> int:
             with torch.amp.autocast("cuda", dtype=torch.float16, enabled=use_amp):
                 logprobs, lengths = model(x.to(device, non_blocking=True), widths.to(device, non_blocking=True))
             loss = F.ctc_loss(
-                logprobs.transpose(0, 1).float().cpu(),
-                targets,
-                lengths.cpu(),
-                target_lengths,
+                logprobs.transpose(0, 1).float(),
+                targets.to(device, non_blocking=True),
+                lengths.to(device, non_blocking=True),
+                target_lengths.to(device, non_blocking=True),
                 blank=0,
                 zero_infinity=True,
             )
@@ -916,6 +1011,10 @@ def main(argv: list[str] | None = None) -> int:
             f"loss={total_loss / max(n_micro, 1):.3f}",
             flush=True,
         )
+        live_metrics: dict[str, float] | None = None
+        ema_metrics: dict[str, float] | None = None
+        live_extra: dict[str, float] | None = None
+        ema_extra: dict[str, float] | None = None
         ema_eval: dict[str, torch.Tensor] | None = None
         live_backup: dict[str, torch.Tensor] | None = None
         if ema_state is not None:
@@ -930,39 +1029,38 @@ def main(argv: list[str] | None = None) -> int:
                 for k in live_backup
             }
 
-        improved = False
-        cand_state: dict[str, torch.Tensor] | None = None
+        # Evaluate live weights first, then EMA weights (restoring live afterwards).
         if val_lines:
-            metrics = log_eval("val", val_lines)
-            cand_cer = metrics["cer_strict"]
-            if ema_eval is not None and live_backup is not None:
-                model.load_state_dict(ema_eval)
+            live_metrics = log_eval("val", val_lines)
+        if extra_lines:
+            live_extra = log_eval("extra", extra_lines)
+        if ema_eval is not None and live_backup is not None:
+            model.load_state_dict(ema_eval)
+            if val_lines:
                 ema_metrics = log_eval("val_ema", val_lines)
-                if ema_metrics["cer_strict"] < cand_cer:
-                    cand_cer = ema_metrics["cer_strict"]
-                    cand_state = {k: v.detach().cpu().clone() for k, v in ema_eval.items()}
-                    if extra_lines:
-                        log_eval("extra_ema", extra_lines)
-                else:
-                    model.load_state_dict(live_backup)
-                    if extra_lines:
-                        log_eval("extra", extra_lines)
-                model.load_state_dict(live_backup)
-            elif extra_lines:
-                log_eval("extra", extra_lines)
-            if cand_cer < best_cer:
-                best_cer = cand_cer
+            if extra_lines:
+                ema_extra = log_eval("extra_ema", extra_lines)
+            model.load_state_dict(live_backup)
+
+        live_score = selection_score(live_metrics, live_extra, args.extra_val_weight)
+        ema_score = selection_score(ema_metrics, ema_extra, args.extra_val_weight)
+        use_ema_cand = ema_score is not None and (live_score is None or ema_score < live_score)
+        cand_score = ema_score if use_ema_cand else live_score
+        cand_state: dict[str, torch.Tensor] | None = None
+        improved = False
+        if selection_enabled:
+            if cand_score is not None and cand_score < best_cer:
+                best_cer = float(cand_score)
                 improved = True
+                cand_state = (
+                    {k: v.detach().cpu().clone() for k, v in ema_eval.items()}
+                    if use_ema_cand and ema_eval is not None
+                    else {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+                )
         else:
             improved = True
-            if ema_eval is not None and live_backup is not None:
+            if use_ema_cand and ema_eval is not None:
                 cand_state = {k: v.detach().cpu().clone() for k, v in ema_eval.items()}
-                if extra_lines:
-                    model.load_state_dict(ema_eval)
-                    log_eval("extra_ema", extra_lines)
-                    model.load_state_dict(live_backup)
-            elif extra_lines:
-                log_eval("extra", extra_lines)
 
         if improved:
             best_state = (
@@ -977,10 +1075,29 @@ def main(argv: list[str] | None = None) -> int:
             model.load_state_dict(live_tmp)
             model.train()
 
+        record = {
+            "epoch": epoch,
+            "seconds": round(dt, 1),
+            "lines_seen": n_lines_seen,
+            "micro_batches": n_micro,
+            "optimizer_step": global_step,
+            "lr": cur_lr,
+            "loss": total_loss / max(n_micro, 1),
+            "val": live_metrics,
+            "val_ema": ema_metrics,
+            "extra": live_extra,
+            "extra_ema": ema_extra,
+            "selected": ("ema" if use_ema_cand else "live") if improved else None,
+            "best_selection_cer_pct": round(100.0 * best_cer, 4) if selection_enabled else None,
+            "improved": improved,
+        }
+        with history_path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+
     model.load_state_dict(best_state)
     save_checkpoint(model, alphabet, args.line_height, args.max_width, args.out, args.name)
-    summary = f"best strict CER: {100 * best_cer:.2f}%" if val_lines else "latest epoch weights (no val set)"
-    print(f"saved {args.out} ({summary})", flush=True)
+    summary = f"best selection CER: {100 * best_cer:.2f}%" if selection_enabled else "latest epoch weights (no val set)"
+    print(f"saved {args.out} ({summary}); logs: {history_path.name}, {config_path.name}", flush=True)
     return 0
 
 

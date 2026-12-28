@@ -704,3 +704,180 @@ Runner, wrapper and launcher scripts named in this section (`stage3b_resume.sh`,
 9. **Gate 4 notes (2026-12-18).** The first `diag_wrap.py` (SHA-256 `370d41e8…`, kept as `diag_wrap_v1.py`) produced only the Qari enlarged-Hindawi run. Its ID filter also filtered the Nuqta runner's up-front full-stream check, so both Nuqta out-of-scope runs stopped before loading a model. The second version (`81a31b96…`, published as `diag_wrap_v2.py`) filters only the main loop; it produced both Qari no-cap runs and the repeated Nuqta out-of-scope runs (05:20–05:23 UTC, `gate3_followup.sh`, which logged no load sidecar; `sar`: 1-min load 1.45 at 05:20, 0.03 at 05:30, no other heavy job). In the Qari no-cap run, 10 of the 145 shrunk Misraj pages (5.5–26 MP) fail at full size with an image-token count mismatch in the transformers 5.27.1 Qwen3-VL processing path (input truncated at about 5,120 tokens; the limit's source was not traced); the sensitivity table keeps their capped outputs and says so.
 10. **Gate 4 additions (after seeing results).** README notes now report: the pairwise vs Holm-adjusted significance of the Printed-5 lead; SiragOCR's development exposure (and its never-seen SynthesizeAr / ISI-PPT numbers); the official two-decimal KITAB macros; clipped scores for Nuqta-4B, Qari and Gemini; Qari with Hindawi page enlargement; and the Nuqta-4B Misraj engine effect (one page that loops under transformers but not in Salah's vLLM file, shown in a new sensitivity table). The paired-bootstrap table labels its verdict column as unadjusted. No score, configuration or Holm family changed.
 11. **Owner-approved extra checks and publication (2026-12-18).** (a) **Gemini:** the 33 rows cut short under the 8,192-token limit (the 32 cap hits plus `kitab_synthesizear:136`, which ended `STOP` with no output after 7,862 thinking tokens, cause unconfirmed) were re-sent with `maxOutputTokens = 65536` (the API default) and nothing else changed, reusing the frozen runner's own request code (`step4/gemini_rerun_rows.py`, cost $0.88 at the introductory rate). None hit the new limit; one returned a `SAFETY` refusal, scored as empty like every headline refusal. (b) **Qari:** all 2,262 headline items were re-run with its card's sampling settings, i.e. the base model's `generation_config.json` (temperature 0.7, top_p 0.8, top_k 20, repetition penalty 1.0), seeding torch before each `generate()` from SHA-256 of seed, dataset and item ID (`diag_wrap_v3.py`, `gate4_qari_sampling.sh`; this launcher waits only for free GPU memory, because CPU load cannot change seeded outputs and no timing from this run is reported). Both are sensitivity tables only; headline numbers keep the pre-registered settings. (c) **Publication:** the rebuilt side-by-side page is published at a new URL (the old page is left untouched); the competitor runners are published in `eval/competitors/` with only machine-path lines changed (as-run and published SHA-256s in its `MANIFEST.md`); per-item outputs with reference text removed, every run config, all score files and the byte-identical as-run scripts go into `sirag_ocr-benchmarks-2026-12-18.tar.gz`, attached to the `v0.1.2` release (the package version that was benchmarked).
+
+## Local v2 Clean-Pack and Audited-Holdout Checks (not part of score_suite)
+
+> These checks are **not** produced by `eval/score_suite.py`, do not use the pinned Hugging Face benchmark sets above, and are not comparable to the tables above. They are a local, reproducible P1 verification (2026-12-27) of the cleaned v2 data pack (`train/clean_v2_pack.py`), the visually audited holdout (`train/build_holdout_audited.py`), and a short 3-epoch warm-start retrain from `checkpoints/v1.safetensors` (`train/reader.py`). All models were evaluated through the shipped `SiragOCR` wrapper on ONNX Runtime CPU (`crop=True, split=False`) with `train/eval_clean_v2.py` (which reuses `normalize_label` / `base_text` / `evaluate_line_predictions` from `eval/benchmark.py`). Numbers are exact for the generated files in `runs/v2_clean_short/` (ignored by git; reproduce with the commands below).
+
+### Audit and data disclosure
+
+- **Holdout source:** one born-digital Arabic PDF, «الصناعات الحرفية في العراق» (snapshot 187,069 bytes, SHA-256 `7a043ad88186284a707f877bb0e46363e0fa26271fdbe1a23591a557c75425c5`, stored under `data/v2_holdout_audited/source/`). The book was chosen among candidates not used to train v2; a 5-gram leak gate against dev+test (2,157 5-grams) dropped **0 rows** from every `v2_clean` split.
+- **Selection:** body pages 3–22; `dev` = pages 4, 5, 6 (73 lines, 5,153 chars); `test` = pages 3, 8, 10, 14, 16, 18, 19, 22 (192 lines, 14,499 chars). 278 draft rows were extracted; 13 were excluded (12 English-abstract lines on p. 3 and 1 unreadable overlapping-print line `p16_21`), and 46 rows were corrected. Final labels: 265 rows (73 dev + 192 test). All corrections/exclusions are listed in `data/v2_holdout_audited/audit/audit_corrections.json`; the draft-vs-final edit rate (`v2_cer_draft` in `manifest.json`) was 2.314% dev and 2.332% test.
+- **Audit method and limits:** every line crop was reviewed visually against the printed PDF (contact sheets plus magnified crops and ink-gap measurements for punctuation, footnote markers and kashida) by an OpenCode coding agent (DeepSeek V4.1 Flash). `manifest.json` records `"independent_human_validation": false`: these labels are an **AI-agent visual transcription with documented corrections, not independently human-verified ground truth**. Printed spacing around separators such as `:-` was preserved as printed (some headings contain visible spaces before/inside `:-`), while multiple whitespace was collapsed. Scope is a single book and 8 test pages / 192 lines, so variance is high and results may not transfer to other books, fonts or print quality.
+- **Selection hygiene:** `holdout_dev` was used in checkpoint selection for the new retrain (`--extra-val-weight 0.5` blended with `synth_val`). `holdout_test` was used only for final evaluation. `v2_final` (`runs/v2_final/v2.onnx`) predates this holdout and was not selected on either split.
+
+### Clean pack (`data/v2_clean`, built from `data/v2_pack`; source pack untouched)
+
+`pdf_mixed_detox` was excluded entirely: all 1,200/1,200 images are blank white (`std=0`) yet carry text labels. Latin spacing artifacts inherited from v1 pseudo-labels were dropped, duplicate labels capped, validation labels made unique and disjoint from all training labels, and 420 empty-label negative crops generated (7 types, seed 20261227).
+
+| Split | Raw | Kept | Key drops / notes |
+|---|---:|---:|---|
+| `real_replay` | 2,862 | 2,844 | 18 Latin-spacing artifacts; v1 ONNX greedy pseudo-labels; unique labels 2,844 |
+| `synth_train` | 18,000 | 12,458 | 47 Latin-spacing artifacts; 5,495 over per-label cap (max 2); unique labels 12,278 |
+| `polish_train` | 6,000 | 4,635 | 6 Latin-spacing artifacts; 2 over cap; 1,357 duplicate labels of another train split; unique labels 4,585 |
+| `negatives` | — | 420 | synthetic blank/noise/rule/speck/table crops, empty labels; the training loader skipped 11 over-narrow lines |
+| `synth_val` | 1,000 | 538 | 4 Latin-spacing artifacts; 228 over cap; 230 label present in train; loader skipped 1 over-narrow line |
+| `polish_val` | 500 | 348 | 2 Latin-spacing artifacts; 10 over cap; 140 label present in train |
+
+Training pool: **20,357 rows** (19,937 without negatives); validation: 538 + 348 rows. Full counts/hashes are in `data/v2_clean/clean_manifest.json`.
+
+### Short retrain configuration (deployed as `models/v2.onnx` / `v2-int8.onnx` on 2026-12-27)
+
+```powershell
+.venv-train\Scripts\python.exe train\clean_v2_pack.py --src data\v2_pack --out data\v2_clean --overwrite `
+  --block-holdout data\v2_holdout_audited\dev data\v2_holdout_audited\test
+
+.venv-train\Scripts\python.exe train\reader.py --base checkpoints\v1.safetensors `
+  --data data\v2_clean\real_replay data\v2_clean\synth_train data\v2_clean\polish_train data\v2_clean\negatives `
+  --val-data data\v2_clean\synth_val --extra-val data\v2_holdout_audited\dev --extra-val-weight 0.5 `
+  --d 384 --heads 6 --layers 6 --line-height 64 --epochs 3 --lr 1.2e-4 --warmup-steps 60 `
+  --max-pixels 24576 --grad-accum 4 --ema-decay 0.998 --amp --seed 42 `
+  --out runs\v2_clean_short\sirag_ocr_v2_clean_fp32.onnx --name v2clean_short
+
+.venv-train\Scripts\python.exe train\quantize.py --src runs\v2_clean_short\sirag_ocr_v2_clean_fp32.onnx `
+  --out runs\v2_clean_short\sirag_ocr_v2_clean_fp16w.onnx --mode fp16w --version v2-clean-fp16w
+.venv-train\Scripts\python.exe train\quantize.py --src runs\v2_clean_short\sirag_ocr_v2_clean_fp32.onnx `
+  --out runs\v2_clean_short\sirag_ocr_v2_clean_int8.onnx --mode int8 --version v2-clean-int8
+
+.venv-train\Scripts\python.exe train\eval_clean_v2.py --out-json runs\v2_clean_short\eval_results.json `
+  --model v1=checkpoints\v1.onnx --model v2_final=runs\v2_final\v2.onnx `
+  --model new_fp32=runs\v2_clean_short\sirag_ocr_v2_clean_fp32.onnx `
+  --model new_fp16w=runs\v2_clean_short\sirag_ocr_v2_clean_fp16w.onnx `
+  --model new_int8=runs\v2_clean_short\sirag_ocr_v2_clean_int8.onnx
+```
+
+Run details: 11.78M parameters, RTX 3060 Ti, CUDA + AMP + EMA(0.998). Default epoch budget was changed to one full pass over `--data` (791 micro-batches / 198 optimizer steps per epoch; 594 total optimizer steps for 3 epochs; 20,346 loaded train lines, 537 val lines, 73 extra-val lines). Training-loop validation before training: `val` 7.87%, `extra` 1.53%; per epoch (live weights): epoch 1 `val` 1.80% / `extra` 1.32%, epoch 2 1.42% / 1.38%, epoch 3 1.38% / 1.30%. The best selection score (0.5 × val + 0.5 × extra strict) was 1.3413% at epoch 3 (live weights; `runs/v2_clean_short/v2clean_short_history.jsonl` and `_config.json`). Training-loop CER differs slightly from the ONNX table below because the loader skips 1 over-narrow val line and preprocessing differs from the deployed wrapper.
+
+### Measured ONNX Runtime CPU results
+
+Datasets: **holdout dev** 73 lines; **holdout test** 192 lines; **synth_val clean** 538 lines / 41,281 chars; **polish_val clean** 348 lines / 27,788 chars; **draft circular** 1,017 lines / 46,321 chars (`data/v2_pack/holdout_real/labels_v1_draft.tsv`, automatic v1 labels — circular for v1, kept only as a historical diagnostic).
+
+> **Measurement correction (2026-12-27):** `train/eval_clean_v2.py::load_rows` previously read the whole TSV line as the reference label, so the 190 `polish_val` rows that carry a third `base_override` column (0/1) had that number appended to their ground truth. This inflated the measured CER of all models on `polish_val_clean` (e.g. `v2_final` 1.630% → **0.284%** strict, new FP16w 1.892% → **0.551%**). The loader now keeps only the first two columns (file, text); the tables below are the corrected re-evaluation saved in `runs/v2_clean_short/eval_results.json`. Holdout dev/test and synth_val were unaffected.
+
+**Strict CER (%)** — lower is better:
+
+| Model | Size | holdout dev | holdout test | synth_val clean | polish_val clean | draft circular |
+|---|---:|---:|---:|---:|---:|---:|
+| `v1` | 24.26 MB | 1.494 | 1.104 | 8.047 | 5.729 | 2.716 |
+| `v2_final` (`runs/v2_final/v2.onnx`) | 24.26 MB | **0.931** | **0.855** | **0.809** | **0.284** | 2.930 |
+| new FP32 (short retrain) | 47.74 MB | 1.320 | 1.014 | 1.575 | 0.551 | 2.852 |
+| new FP16 weights | 24.26 MB | 1.320 | 1.014 | 1.575 | 0.551 | 2.850 |
+| new INT8 | 14.43 MB | 1.300 | 1.021 | 1.536 | 0.565 | 2.817 |
+
+**No-tashkeel CER (%)**:
+
+| Model | holdout dev | holdout test | synth_val clean | polish_val clean | draft circular |
+|---|---:|---:|---:|---:|---:|
+| `v1` | 1.455 | 1.104 | 6.469 | 4.623 | 1.934 |
+| `v2_final` | 0.931 | 0.856 | 0.696 | 0.189 | 2.075 |
+| new FP32 | 1.281 | 1.014 | 1.192 | 0.340 | 1.995 |
+| new FP16 weights | 1.281 | 1.014 | 1.192 | 0.340 | 1.995 |
+| new INT8 | 1.261 | 1.021 | 1.170 | 0.356 | 1.971 |
+
+**Base CER (%)**:
+
+| Model | holdout dev | holdout test | synth_val clean | polish_val clean | draft circular |
+|---|---:|---:|---:|---:|---:|
+| `v1` | 0.219 | 0.190 | 5.256 | 4.146 | 1.493 |
+| `v2_final` | 0.139 | 0.204 | 0.687 | 0.188 | 1.627 |
+| new FP32 | 0.199 | 0.204 | 1.154 | 0.324 | 1.510 |
+| new FP16 weights | 0.199 | 0.204 | 1.154 | 0.324 | 1.510 |
+| new INT8 | 0.159 | 0.211 | 1.151 | 0.336 | 1.490 |
+
+**Exact line match (%)**:
+
+| Model | holdout dev | holdout test | synth_val clean | polish_val clean | draft circular |
+|---|---:|---:|---:|---:|---:|
+| `v1` | 49.32 | 53.12 | 24.16 | 29.31 | 57.92 |
+| `v2_final` | 65.75 | 63.02 | 89.22 | 93.97 | 57.03 |
+| new FP32 | 60.27 | 56.25 | 76.21 | 86.49 | 57.23 |
+| new FP16 weights | 60.27 | 56.25 | 76.21 | 86.49 | 57.23 |
+| new INT8 | 61.64 | 56.25 | 76.39 | 85.92 | 57.23 |
+
+- **Blank / non-text guard:** 6 fixtures (white, light gray, paper grain, horizontal ruled lines, single speck, tiny dot) × 2 modes (`crop=True`, `crop=False`) all returned an empty string for all five models through `SiragOCR`. This is wrapper behavior in `src/sirag_ocr/ocr.py` (`_meaningful_ink`, `_band_has_text`) shared by v1 and v2, not a model-specific result; the guard is covered by unit tests. Empty predictions on the real splits: 0 everywhere except draft circular (`v1` 0, `v2_final` 1, new models 6 — all six are degenerate dot-only/short fragments such as `. .`, `...`, `....`, `٠..`, and two short malformed snippets where the new model outputs empty).
+- **Quantization:** FP16 weights match FP32 Strict CER within 0.002 pp on all splits; INT8 differs from FP32 by at most 0.039 pp. The short-retrain FP16-weights and INT8 files are now packaged as `models/v2.onnx` and `models/v2-int8.onnx` (explicit owner deployment decision, 2026-12-27); the previous `v2_final` artifacts remain archived in `runs/v2_final/`.
+- **Conclusion:** `v2_final` remains the best model on both audited splits (0.855% test, 0.931% dev) and on the cleaned validation splits. The 3-epoch clean retrain improves over `v1` (test 1.104% → 1.014%, dev 1.494% → 1.320%, synth_val 8.047% → 1.575%) but does **not** surpass `v2_final`. On 2026-12-27 the repository owner explicitly directed replacing the packaged model with the clean-retrain FP16-weights/INT8 artifacts; accordingly `build_models/models/v2.onnx` (SHA-256 prefix `652AA6C7EB75A2B0`), `v2-int8.onnx` (`314911CDDEE0C9A7`), the `hf_release/` copies (incl. `pytorch/v2.safetensors`), and the rebuilt Windows bundle/installer now ship that retrain, while the previous `v2_final` artifacts remain archived in `runs/v2_final/`. The previous README claim of `6.82% → 1.00%` Strict CER on a "20-font, 1,000-line benchmark" cannot be reproduced from this repository (that benchmark is not shipped) and has been replaced by the measured numbers in this section. The next experiment should continue from `v2_final` (or train longer on the clean pack), select on `dev` only, and evaluate `test` once. **This deployment was later superseded on 2026-12-27 by the v3 weight-soup model in the next subsection.**
+
+### v3 clean-pack, two-stage training, and deployed weight soup (2026-12-27)
+
+> **Status:** supersedes the clean-pack short retrain above. All numbers were measured through the same `SiragOCR` ONNX Runtime CPU wrapper (`crop=True, split=False`) with `train/eval_clean_v2.py`. Logs/JSONs are under `runs/v3_clean/` and `runs/v3_clean_long/` (ignored by git); a detailed Arabic report with commands and limitations is in [`docs/V3_IMPROVEMENT_REPORT.md`](docs/V3_IMPROVEMENT_REPORT.md).
+
+**Data and protocol.**
+- `data/v3_clean` (built by `train/build_v3_pack.py` without modifying `data/v2_pack`, `data/v2_clean`, or `data/v2_holdout_audited`): **30,918** training rows (30,498 without 420 empty negatives): `synth_train` 12,308, `polish_train` 4,493, `real_replay` 2,273 (consensus relabelling of 2,844 v1-labelled real lines by v1 + `v2_final` + deployed clean model: 1,727 unanimous, 547 anchor-majority, 6 other supermajority; 564 dropped for disagreement/no majority; then 5-gram/val gates), `tashkeel_train` 3,747, `hard_mixed_train` 2,751, `synth_extra_train` 4,477, `pdf_real_train` 449 (from 6 PDFs in `File Tisting`: 1,585 candidates extracted, 481 accepted at mean edit ratio 0.00765 and mean confidence 0.9981, 32 duplicates dropped), plus 420 `negatives`. A 5-gram gate against dev + test + `stress_holdout` (3,585 5-grams) removed 1,107 rows across splits (post-check: 0 leaked rows, 0 val-label overlaps).
+- `stress_holdout` (`data/v3_holdout_stress`, 316 rows / 7 templates) is a synthetic stress set kept out of training and used only for stress measurement and leak gating; it is not a natural-distribution holdout.
+- Selection used `synth_val` (538) and `holdout_dev` (73) only (`--extra-val-weight 0.5`); `holdout_test` (192) was not used for checkpoint or alpha selection. The holdout labels remain a single-book, AI-agent visual audit (`independent_human_validation: false`), not independently human-verified ground truth.
+
+**Training.** Warm start from `runs/v2_final/sirag_ocr_v2_fp32.safetensors` (11.78M params, d=384, L=6, heads=6, H=64): Stage 1 trained 12 epochs with lr 6e-5, warmup 100, grad-accum 4, EMA 0.998, AMP, seed 42, max-pixels 24,576 (best selection 0.7196% at epoch 4; saved checkpoint is that best state). Stage 2 fine-tuned 3 epochs at lr 2.5e-5 on `tashkeel_train`, `hard_mixed_train`, `synth_extra_train`, `pdf_real_train`, `real_replay`, `polish_train`, `negatives`; it did not improve the selection score (0.7196%) so the saved weights reverted to the Stage 1 best checkpoint (`sirag_ocr_v3_stage1_fp32.onnx` and `sirag_ocr_v3_stage2_fp32.onnx` are metrically identical; `v3_stage1` below). History: `runs/v3_clean_long/v3clean_stage1_history.jsonl`, `v3clean_stage2_history.jsonl`.
+
+**P3 experiments (not deployed by default).**
+- **TTA (3 views):** implemented in `src/sirag_ocr/ocr.py` (`--tta` CLI flag, `SIRAG_OCR_TTA` env var) and exposed in `eval_clean_v2.py --tta`. On `v2_final` the five strict CERs were dev 0.930% (-0.001), test 0.86% (+0.005), synth 0.80% (-0.009), polish 0.29% (+0.006), stress 6.16% (+0.034) at ~2.9× lower throughput; on v3 no practical gain (dev 0.93, synth 0.68, polish 0.19, stress 4.89 vs 4.85 non-TTA). Remains opt-in only.
+- **Confidence ensemble** (`train/eval_ensemble.py`, `v2_final` + `v3_fp16w`, picks the per-line prediction with higher mean CTC confidence): dev 0.873, test 0.821, synth 0.756, polish 0.223, stress 5.453; requires 2× checkpoints and 2× CPU time and is worse than `v3` alone on synth/polish/stress and worse than the soup below on test, so it is not deployed.
+- **Weight soup** (`train/model_soup.py`): linear interpolation of compatible checkpoints. Fraction `α` of `v3_stage1` over `v2_final` on selection splits (strict CER %):
+
+| α (v3 weight) | dev | synth_val | polish_val | stress_holdout | exact dev / synth / polish |
+|---:|---:|---:|---:|---:|---|
+| 0.00 (`v2_final`) | 0.931 | 0.809 | 0.284 | 6.126 | 65.75 / 89.22 / 93.97 |
+| 0.25 (`soup25`, deployed) | **0.912** | **0.741** | **0.234** | **5.549** | 67.12 / 90.89 / 94.83 |
+| 0.40 | 0.931 | 0.710 | 0.212 | 5.243 | 65.75 / 91.64 / 94.83 |
+| 0.50 | 0.951 | 0.700 | 0.202 | 5.120 | 65.75 / 91.82 / 95.40 |
+| 0.60 | 0.951 | 0.705 | 0.187 | 5.015 | 65.75 / 91.82 / 95.40 |
+| 0.75 | 0.951 | 0.719 | 0.176 | 4.919 | 63.01 / 91.45 / 95.69 |
+
+  `soup25` (75% `v2_final` + 25% `v3_stage1`) is the only candidate that strictly beats `v2_final` on all four selection splits; it was then evaluated on `holdout_test` (0.807% FP32) and passed the pre-declared gate (`dev` < 0.931, `test` < 0.855, `synth_val` < 0.809, `polish_val` < 0.284, and `stress` < 6.126). `v3` alone scores better on synth/polish/stress but **ties** `v2_final` strict CER on dev (0.931%) with lower exact match (61.64% vs 65.75%), so it is archived as a research checkpoint (`runs/v3_clean_long/`) rather than deployed under the strict gate.
+
+**Final measured results (ONNX Runtime CPU, 2026-12-27).** Datasets: dev 73 lines / 5,153 chars; test 192 / 14,499; synth_val 538 / 41,281; polish_val 348 / 27,788; stress_holdout 316 lines. All models returned 0 empty predictions on all five splits and passed the 6-fixture blank/non-text guard (`all_empty=true`).
+
+**Strict CER (%)** — lower is better:
+
+| Model | Size | dev | test | synth_val | polish_val | stress_holdout |
+|---|---:|---:|---:|---:|---:|---:|
+| `v2_final` (archived) | 24.26 MB | 0.931 | 0.855 | 0.809 | 0.284 | 6.126 |
+| `v3_stage1` FP16w (archived) | 24.26 MB | 0.931 | 0.835 | 0.678 | 0.191 | 4.849 |
+| `soup25` FP32 | 47.74 MB | 0.912 | 0.807 | 0.741 | 0.234 | 5.549 |
+| **`soup25` FP16w (deployed `models/v2.onnx`)** | 24.26 MB | **0.912** | **0.800** | **0.741** | **0.234** | **5.549** |
+| **`soup25` INT8 (deployed `models/v2-int8.onnx`)** | 14.42 MB | 0.931 | **0.800** | 0.744 | 0.245 | **5.474** |
+
+**No-tashkeel CER (%)**:
+
+| Model | dev | test | synth_val | polish_val | stress_holdout |
+|---|---:|---:|---:|---:|---:|
+| `v2_final` | 0.931 | 0.856 | 0.696 | 0.189 | 5.941 |
+| `v3_stage1` FP16w | 0.931 | 0.835 | 0.610 | 0.135 | 4.971 |
+| `soup25` FP32 | 0.912 | 0.807 | 0.646 | 0.139 | 5.447 |
+| **`soup25` FP16w** | **0.912** | **0.800** | **0.646** | **0.139** | **5.447** |
+| **`soup25` INT8** | 0.931 | **0.800** | 0.657 | 0.158 | **5.435** |
+
+**Base-character CER (%)**:
+
+| Model | dev | test | synth_val | polish_val | stress_holdout |
+|---|---:|---:|---:|---:|---:|
+| `v2_final` | 0.139 | 0.204 | 0.687 | 0.188 | 5.134 |
+| `v3_stage1` FP16w | 0.199 | 0.204 | 0.618 | 0.136 | 4.781 |
+| `soup25` FP32 | 0.139 | 0.190 | 0.641 | 0.140 | 4.884 |
+| **`soup25` FP16w** | **0.139** | **0.176** | **0.641** | **0.140** | **4.884** |
+| **`soup25` INT8** | **0.139** | **0.176** | 0.653 | 0.156 | 4.877 |
+
+**Exact line match (%)**:
+
+| Model | dev | test | synth_val | polish_val | stress_holdout |
+|---|---:|---:|---:|---:|---:|
+| `v2_final` | 65.75 | 63.02 | 89.22 | 93.97 | 37.97 |
+| `v3_stage1` FP16w | 61.64 | 65.10 | 91.08 | 95.11 | 59.81 |
+| `soup25` FP32 | 67.12 | 64.06 | 90.89 | 94.83 | 45.25 |
+| **`soup25` FP16w** | **67.12** | **64.58** | **90.89** | **94.83** | **45.25** |
+| **`soup25` INT8** | 65.75 | **64.58** | 90.33 | **94.83** | 46.20 |
+
+- **Quantization fidelity:** FP16 weights differ from FP32 by at most 0.007 pp on any split (test 0.807→0.800, test base 0.190→0.176; all other strict CERs identical). INT8 vs FP32 differs by +0.019 pp (dev), -0.007 (test), +0.003 (synth), +0.011 (polish), -0.075 (stress, better); INT8 still beats `v2_final` on test/synth/polish/stress and ties dev strict CER (0.931%) with lower dev exact match.
+- **Final error taxonomy** (`runs/v3_clean_long/error_taxonomy_v3_soup.md`): deployed soup25 FP16w strict / spacing-normalized / no-tashkeel / base CER = dev 0.912 / 0.683 / 0.912 / 0.139; test 0.800 / 0.707 / 0.800 / 0.176; synth 0.741 / 0.756 / 0.646 / 0.641; polish 0.234 / 0.248 / 0.139 / 0.140; stress 5.549 / 5.722 / 5.447 / 4.884. Space edits are 36.2% of errors on dev (17), 25.9% on test (30), 11.1% on synth (34), 9.2% on polish (6), 7.7% on stress (98). On `stress_holdout`, errors are led by tashkeel (375 edits, 29.6%), Latin (359, 28.3%), Arabic letters (250, 19.7%), and tatweel (96, 7.6%).
+- **Deployment artifacts (2026-12-27):** `build_models/models/v2.onnx` and `hf_release/models/v2.onnx` = soup25 FP16w (24,255,571 bytes, SHA-256 prefix `08FBD82A25781789`); `v2-int8.onnx` in both = soup25 INT8 (14,423,939 bytes, `3288D7E485749310`); `hf_release/pytorch/v2.safetensors` = soup25 FP32 checkpoint (47,132,616 bytes, `6E269FAAA28EE867`). The previous deployed clean retrain remains archived in `runs/v2_clean_short/` (`652AA6C7EB75A2B0` / `314911CDDEE0C9A7`) and `v2_final` in `runs/v2_final/`. The Windows bundle and installer were rebuilt from the new `build_models/`.
+- **Limitations and disclosure:** the audited holdout is one book (8 test pages / 192 lines, 3 dev pages / 73 lines) visually audited by an AI agent, not independent human ground truth; variance is high. `holdout_test` was evaluated for exploratory candidates before final deployment (v3_stage1 0.835%, confidence ensemble 0.821%, soup25 FP32 0.807%) plus the quantization verification (FP16w/INT8 0.800%); soup alpha was selected only on dev/synth/polish/stress, but these multiple test looks are a real limitation. `stress_holdout` is synthetic; `data/v3_clean` includes machine-generated lines and consensus pseudo-labels from prior models. An optional extra self-training round was not run to avoid confirmation bias; the consensus replay relabelling is the only pseudo-label refresh. No external human multi-book holdout is available yet.

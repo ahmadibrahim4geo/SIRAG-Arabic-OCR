@@ -10,6 +10,7 @@ Harmonized with the official SIRAG Brand Kit (#062F28 Deep Emerald, #0B4D2C Fore
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import sys
@@ -19,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QByteArray, QPointF, QRectF, QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QByteArray, QRectF, QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import (
     QColor,
     QDragEnterEvent,
@@ -110,30 +111,37 @@ class RunConfig:
 
 _SVG_ICONS: dict[str, str] = {
     "upload": (
-        '<svg viewBox="0 0 24 24" fill="none" stroke="{c}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+        '<svg viewBox="0 0 24 24" fill="none" stroke="{c}" stroke-width="2" '
+        'stroke-linecap="round" stroke-linejoin="round">'
         '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>'
         '<polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>'
     ),
     "file_plus": (
-        '<svg viewBox="0 0 24 24" fill="none" stroke="{c}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+        '<svg viewBox="0 0 24 24" fill="none" stroke="{c}" stroke-width="2" '
+        'stroke-linecap="round" stroke-linejoin="round">'
         '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>'
-        '<polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>'
+        '<polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/>'
+        '<line x1="9" y1="15" x2="15" y2="15"/></svg>'
     ),
     "folder": (
-        '<svg viewBox="0 0 24 24" fill="none" stroke="{c}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+        '<svg viewBox="0 0 24 24" fill="none" stroke="{c}" stroke-width="2" '
+        'stroke-linecap="round" stroke-linejoin="round">'
         '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>'
     ),
     "trash": (
-        '<svg viewBox="0 0 24 24" fill="none" stroke="{c}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+        '<svg viewBox="0 0 24 24" fill="none" stroke="{c}" stroke-width="2" '
+        'stroke-linecap="round" stroke-linejoin="round">'
         '<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>'
         '<path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>'
     ),
     "sliders": (
-        '<svg viewBox="0 0 24 24" fill="none" stroke="{c}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+        '<svg viewBox="0 0 24 24" fill="none" stroke="{c}" stroke-width="2" '
+        'stroke-linecap="round" stroke-linejoin="round">'
         '<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/>'
         '<line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/>'
         '<line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/>'
-        '<line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>'
+        '<line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/>'
+        '<line x1="17" y1="16" x2="23" y2="16"/></svg>'
     ),
     "play": (
         '<svg viewBox="0 0 24 24" fill="{c}" stroke="{c}" stroke-width="1.5" stroke-linejoin="round">'
@@ -144,25 +152,32 @@ _SVG_ICONS: dict[str, str] = {
         '<rect x="6" y="6" width="12" height="12" rx="2"/></svg>'
     ),
     "copy": (
-        '<svg viewBox="0 0 24 24" fill="none" stroke="{c}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
-        '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>'
+        '<svg viewBox="0 0 24 24" fill="none" stroke="{c}" stroke-width="2" '
+        'stroke-linecap="round" stroke-linejoin="round">'
+        '<rect x="9" y="9" width="13" height="13" rx="2"/>'
+        '<path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>'
     ),
     "save": (
-        '<svg viewBox="0 0 24 24" fill="none" stroke="{c}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+        '<svg viewBox="0 0 24 24" fill="none" stroke="{c}" stroke-width="2" '
+        'stroke-linecap="round" stroke-linejoin="round">'
         '<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/>'
         '<polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>'
     ),
     "doc": (
-        '<svg viewBox="0 0 24 24" fill="none" stroke="{c}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+        '<svg viewBox="0 0 24 24" fill="none" stroke="{c}" stroke-width="2" '
+        'stroke-linecap="round" stroke-linejoin="round">'
         '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>'
-        '<polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>'
+        '<polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/>'
+        '<line x1="16" y1="17" x2="8" y2="17"/></svg>'
     ),
     "check_shield": (
-        '<svg viewBox="0 0 24 24" fill="none" stroke="{c}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+        '<svg viewBox="0 0 24 24" fill="none" stroke="{c}" stroke-width="2" '
+        'stroke-linecap="round" stroke-linejoin="round">'
         '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>'
     ),
     "open_ext": (
-        '<svg viewBox="0 0 24 24" fill="none" stroke="{c}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+        '<svg viewBox="0 0 24 24" fill="none" stroke="{c}" stroke-width="2" '
+        'stroke-linecap="round" stroke-linejoin="round">'
         '<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>'
         '<polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>'
     ),
@@ -409,9 +424,7 @@ class PropertiesDialog(QDialog):
         hl.setSpacing(3)
         hdr = QLabel("خصائص المحرك وجودة الإخراج")
         hdr.setStyleSheet("background: transparent; color: #F8F5E9; font-size: 12pt; font-weight: 700;")
-        sub = QLabel(
-            "الوضع الافتراضي مهيّأ تلقائياً بأعلى دقة ممكنة (SIRAG v2.onnx + التخطيط المكاني 1-إلى-1)."
-        )
+        sub = QLabel("الوضع الافتراضي مهيّأ تلقائياً بأعلى دقة ممكنة (SIRAG v2.onnx + التخطيط المكاني 1-إلى-1).")
         sub.setWordWrap(True)
         sub.setStyleSheet("background: transparent; color: #C5DDD1; font-size: 8.6pt;")
         hl.addWidget(hdr)
@@ -451,12 +464,14 @@ class PropertiesDialog(QDialog):
 
         self.sw_layout = add_toggle_row(
             "حفظ نسق الصفحات 1-إلى-1 (الأعمدة، الجداول المدمجة، القوائم)",
-            "تثبيت الأعمدة، دمج خلايا جداول Word، فصل البنود والترقيم، والحفاظ على رقم الصفحة الأصلي دون تزويد على الغلاف.",
+            "تثبيت الأعمدة، دمج خلايا جداول Word، فصل البنود والترقيم، "
+            "والحفاظ على رقم الصفحة الأصلي دون تزويد على الغلاف.",
             opts.preserve_layout,
         )
         self.sw_hybrid = add_toggle_row(
             "المحرك الهجين الذكي (رقمي نظيف + OCR عصبي)",
-            "يستخرج النص الرقمي السليم مباشرة بدقة 100% ويتحول تلقائياً للمسح العصبي v2 في الصفحات الممسوحة أو المعطوبة.",
+            "يستخرج النص الرقمي السليم مباشرة بدقة 100% ويتحول تلقائياً للمسح العصبي v2 "
+            "في الصفحات الممسوحة أو المعطوبة.",
             opts.hybrid_digital,
         )
         self.sw_compress = add_toggle_row(
@@ -569,10 +584,8 @@ class _QtLogHandler(logging.Handler):
         self._emit_fn = emit_fn
 
     def emit(self, record: logging.LogRecord) -> None:
-        try:
+        with contextlib.suppress(Exception):
             self._emit_fn(self.format(record))
-        except Exception:
-            pass
 
 
 def _estimate_total_pages(inputs: list[Path], pages_filter: list[int] | None) -> int:
@@ -1424,7 +1437,8 @@ class SiragOCRMainWindow(QMainWindow):
         vf_lay.setSpacing(10)
 
         self.lbl_out_summary = QLabel(
-            "بعد انتهاء التحويل ستظهر هنا جميع الملفات الجاهزة للفتح المباشر (Word 1-إلى-1، PDF قابل للبحث، HTML، EPUB، Markdown، نص صافي)."
+            "بعد انتهاء التحويل ستظهر هنا جميع الملفات الجاهزة للفتح المباشر "
+            "(Word 1-إلى-1، PDF قابل للبحث، HTML، EPUB، Markdown، نص صافي)."
         )
         self.lbl_out_summary.setObjectName("HintLabel")
         self.lbl_out_summary.setWordWrap(True)
@@ -1624,7 +1638,9 @@ class SiragOCRMainWindow(QMainWindow):
 
     def _start_job(self) -> None:
         if not self._files:
-            QMessageBox.information(self, "أضف ملفاً أولاً", "الرجاء إضافة ملف PDF أو صورة واحدة على الأقل قبل بدء المسح.")
+            QMessageBox.information(
+                self, "أضف ملفاً أولاً", "الرجاء إضافة ملف PDF أو صورة واحدة على الأقل قبل بدء المسح."
+            )
             return
 
         pages_spec = self._build_pages_spec()
@@ -1801,7 +1817,9 @@ class SiragOCRMainWindow(QMainWindow):
         text = self.txt_preview.toPlainText()
         if not text:
             return
-        save_path, _ = QFileDialog.getSaveFileName(self, "حفظ النص المستخرج", "sirag_ocr_text.txt", "Text Files (*.txt)")
+        save_path, _ = QFileDialog.getSaveFileName(
+            self, "حفظ النص المستخرج", "sirag_ocr_text.txt", "Text Files (*.txt)"
+        )
         if save_path:
             Path(save_path).write_text(text, encoding="utf-8")
             self.lbl_status.setText(f"تم حفظ النص في: {save_path}")

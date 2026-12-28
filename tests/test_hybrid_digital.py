@@ -91,4 +91,3 @@ def test_list_items_page_numbers_cover_and_merged_word_tables():
     assert '<w:gridSpan w:val="3"/>' in xml
     assert '<w:vMerge w:val="restart"/>' in xml
     assert "<w:vMerge/>" in xml
-

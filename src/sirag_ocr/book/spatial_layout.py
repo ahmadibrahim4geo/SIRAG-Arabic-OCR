@@ -42,7 +42,6 @@ from .layout_fidelity import (
 )
 from .page import Asset, Line, Page
 from .roles import OUT_OF_FLOW, Role
-from .toc import TocEntry
 
 # ---------------------------------------------------------------- Data model
 
@@ -135,10 +134,10 @@ def _extract_pairs_from_half(half: Sequence[Line], hm: float) -> tuple[list[tupl
         else:
             ar_parts, la_parts = [], []
             for ln in grp_rtl:
-                a, l = _script_counts(ln.text)
-                if a > l and a > 0:
+                a, la = _script_counts(ln.text)
+                if a > la and a > 0:
                     ar_parts.append(ln.text.strip())
-                elif l > a and l > 0:
+                elif la > a and la > 0:
                     la_parts.append(ln.text.strip())
             if ar_parts and la_parts:
                 pairs.append((" ".join(ar_parts), " ".join(reversed(la_parts))))
@@ -147,8 +146,8 @@ def _extract_pairs_from_half(half: Sequence[Line], hm: float) -> tuple[list[tupl
         # Unmatched stray line inside a confirmed glossary half: keep its text so nothing is lost
         raw_text = " ".join(ln.text.strip() for ln in grp_rtl if ln.text.strip())
         if raw_text:
-            a, l = _script_counts(raw_text)
-            pairs.append((raw_text, "") if a >= l else ("", raw_text))
+            a, la = _script_counts(raw_text)
+            pairs.append((raw_text, "") if a >= la else ("", raw_text))
     return pairs, matched, total
 
 
@@ -185,7 +184,11 @@ def detect_glossary_band(page: Page) -> GlossaryBand | None:
 # ---------------------------------------------------------------- Spatial gutter & band decomposition
 
 
-def _find_gutter(page: Page, content_boxes: Sequence[tuple[float, float, float, float]], asset_boxes: Sequence[tuple[float, float, float, float]]) -> float | None:
+def _find_gutter(
+    page: Page,
+    content_boxes: Sequence[tuple[float, float, float, float]],
+    asset_boxes: Sequence[tuple[float, float, float, float]],
+) -> float | None:
     w, h = float(page.width or 0), float(page.height or 0)
     if w <= 0 or h <= 0 or w > 1.15 * h or len(content_boxes) < 4:
         return None
@@ -248,6 +251,7 @@ def _is_source_credit_line(text: str) -> bool:
 def _starts_numbered_item(text: str) -> bool:
     """Detect numbered items, hierarchical numbers, bullets, lettered items, and Arabic ordinals."""
     import re
+
     from ..alphabet import strip_diacritics
 
     t = strip_diacritics((text or "").strip())
@@ -270,8 +274,11 @@ def _starts_numbered_item(text: str) -> bool:
 
 
 def _starts_labeled_item(text: str) -> bool:
-    """Detect structured sub-items opening with a concise label followed by a colon (e.g. 'تطوير المهارات المهنية: ...')."""
+    """Detect structured sub-items opening with a concise label followed by a colon
+    (e.g. 'تطوير المهارات المهنية: ...').
+    """
     import re
+
     from ..alphabet import strip_diacritics
 
     t = strip_diacritics((text or "").strip())
@@ -319,6 +326,8 @@ def _format_cite_label(page_index: int, printed_page: str | None) -> str | None:
         if near:
             return f"ص {near[0][1]}"
     return None
+
+
 def _union_box(boxes: Sequence[Sequence[float]]) -> tuple[float, float, float, float]:
     return (
         min(float(b[0]) for b in boxes),
@@ -343,7 +352,7 @@ def _group_lane_items(
     events: list[tuple[float, int, str, object]] = []
     for idx in line_ids:
         events.append((float(lines[idx].box[1]), 0, "line", idx))
-    for k, a_tup in enumerate(asset_items):
+    for _k, a_tup in enumerate(asset_items):
         events.append((float(a_tup[2][1]), 1, "asset", a_tup))
     events.sort(key=lambda e: (e[0], e[1]))
 
@@ -564,7 +573,9 @@ def _group_lane_items(
             prev_ln = lines[open_para_lines[-1]]
             gap_y = ln.box[1] - prev_ln.box[3]
             prev_short_rtl = (prev_ln.box[0] - lane_x0) > 0.30 * lane_w
-            prev_ended_early = (prev_ln.box[0] - lane_x0) > 0.20 * lane_w and not sentence_looks_incomplete(prev_ln.text)
+            prev_ended_early = (prev_ln.box[0] - lane_x0) > 0.20 * lane_w and not sentence_looks_incomplete(
+                prev_ln.text
+            )
             right_indent_jump = abs(ln.box[2] - prev_ln.box[2]) > 0.06 * lane_w and (
                 prev_short_rtl or _starts_numbered_item(ln.text) or _starts_labeled_item(ln.text)
             )
@@ -630,9 +641,7 @@ def analyze_page_layout(page: Page, page_index: int, anchor_counter: list[int]) 
         if contains_center(a.box, x.box)
     }
     rescued_headings = {
-        i
-        for i, ln in enumerate(lines)
-        if ln.role in (Role.CAPTION, Role.BODY) and looks_like_subheading_cue(ln.text)
+        i for i, ln in enumerate(lines) if ln.role in (Role.CAPTION, Role.BODY) and looks_like_subheading_cue(ln.text)
     }
     edge_noise = {i for i, ln in enumerate(lines) if is_vertical_edge_noise(ln.box, ln.text, w, hm)}
 
@@ -825,7 +834,10 @@ def _block_to_html(b: FlowBlock) -> str:
         return f'<blockquote class="matn">{escape(b.text)}</blockquote>'
     if b.kind == "paragraph":
         if _is_latin_dominant(b.text):
-            return f'<p dir="ltr" style="text-align:left;font-family:\'Times New Roman\',serif;font-size:.92em">{escape(b.text)}</p>'
+            return (
+                '<p dir="ltr" style="text-align:left;font-family:\'Times New Roman\',serif;'
+                f'font-size:.92em">{escape(b.text)}</p>'
+            )
         return f"<p>{escape(b.text)}</p>"
     if b.kind == "couplet":
         left = escape(b.parts[1]) if len(b.parts) > 1 else ""
@@ -873,8 +885,7 @@ def _band_to_html(band: Band) -> str:
                 )
             return f'<table class="glossary-4col">{"".join(trs)}</table>'
         trs = [
-            f'<tr><td class="ar">{escape(ar)}</td><td class="en">{escape(en)}</td></tr>'
-            for ar, en in band.right_rows
+            f'<tr><td class="ar">{escape(ar)}</td><td class="en">{escape(en)}</td></tr>' for ar, en in band.right_rows
         ]
         return f'<table class="glossary-2col">{"".join(trs)}</table>'
 
@@ -884,12 +895,7 @@ def _band_to_html(band: Band) -> str:
 
     r_html = "\n".join(_block_to_html(b) for b in band.right)
     l_html = "\n".join(_block_to_html(b) for b in band.left)
-    return (
-        '<div class="band-twocol">'
-        f'<div class="col-right">{r_html}</div>'
-        f'<div class="col-left">{l_html}</div>'
-        "</div>"
-    )
+    return f'<div class="band-twocol"><div class="col-right">{r_html}</div><div class="col-left">{l_html}</div></div>'
 
 
 def render_spatial_html(title: str, layouts: Sequence[PageLayout]) -> str:
@@ -949,7 +955,16 @@ def _xml_clean(text: str) -> str:
     return xml_escape(bad.sub("", text), {'"': "&quot;"})
 
 
-def _runs_sized(text: str, *, sz_cs: int, sz_latin: int, rtl: bool = True, bold: bool = False, italic: bool = False, color: str | None = None) -> str:
+def _runs_sized(
+    text: str,
+    *,
+    sz_cs: int,
+    sz_latin: int,
+    rtl: bool = True,
+    bold: bool = False,
+    italic: bool = False,
+    color: str | None = None,
+) -> str:
     import re
 
     latin_re = re.compile(r"[A-Za-z](?:[A-Za-z0-9 .,:;'\"()\-/&%+=?!]*[A-Za-z0-9)%.])?")
@@ -1005,7 +1020,11 @@ def _p_xml(
         f'<w:pPr>{bidi}<w:spacing w:before="{before}" w:after="{after}" w:line="{line}" w:lineRule="auto"/>'
         f'<w:jc w:val="{jc}"/>{extra_ppr}</w:pPr>'
     )
-    return f"<w:p>{ppr}{_runs_sized(text, sz_cs=sz_cs, sz_latin=sz_latin, rtl=rtl, bold=bold, italic=italic, color=color)}</w:p>"
+    return (
+        f"<w:p>{ppr}"
+        f"{_runs_sized(text, sz_cs=sz_cs, sz_latin=sz_latin, rtl=rtl, bold=bold, italic=italic, color=color)}"
+        "</w:p>"
+    )
 
 
 def _figure_emu(
@@ -1109,7 +1128,9 @@ def _estimate_page_height_pt(
             return n_rows * 14.5 + 10.0
         if isinstance(band, FullBand):
             total += sum(
-                _estimate_block_height_pt(b, PRINT_W_PT, PRINT_W_EMU, pl.width, pl.height, font_cs_pt, line_mult, img_sizes)
+                _estimate_block_height_pt(
+                    b, PRINT_W_PT, PRINT_W_EMU, pl.width, pl.height, font_cs_pt, line_mult, img_sizes
+                )
                 for b in band.blocks
             )
         else:
@@ -1150,7 +1171,8 @@ def _data_table_xml(b: FlowBlock, total_dxa: int, sz_cs: int, sz_latin: int) -> 
             cell_txt = slot.text if slot.top else ""
             p = _p_xml(cell_txt, sz_cs=sz_cs, sz_latin=sz_latin, bold=(r_idx == 0), jc="center", after=10, line=225)
             tcs.append(
-                f'<w:tc><w:tcPr><w:tcW w:w="{col_w * n}" w:type="dxa"/>{merge}{shd}<w:vAlign w:val="center"/></w:tcPr>{p}</w:tc>'
+                f'<w:tc><w:tcPr><w:tcW w:w="{col_w * n}" w:type="dxa"/>{merge}{shd}'
+                f'<w:vAlign w:val="center"/></w:tcPr>{p}</w:tc>'
             )
             c += n
         trs.append("<w:tr><w:trPr><w:cantSplit/></w:trPr>" + "".join(tcs) + "</w:tr>")
@@ -1208,11 +1230,16 @@ def _glossary_table_xml(band: GlossaryBand) -> str:
             c4 = _p_xml(l_en, sz_cs=sz_cs, sz_latin=sz_la, rtl=False, jc="left", after=0, line=210)
             trs.append(
                 f'<w:tr><w:trPr><w:trHeight w:val="{row_h_dxa}" w:hRule="atLeast"/><w:cantSplit/></w:trPr>'
-                f'<w:tc><w:tcPr><w:tcW w:w="{widths[0]}" w:type="dxa"/><w:tcBorders>{subtle_b}</w:tcBorders></w:tcPr>{c0}</w:tc>'
-                f'<w:tc><w:tcPr><w:tcW w:w="{widths[1]}" w:type="dxa"/><w:tcBorders>{subtle_b}</w:tcBorders></w:tcPr>{c1}</w:tc>'
-                f'<w:tc><w:tcPr><w:tcW w:w="{widths[2]}" w:type="dxa"/><w:tcBorders>{sep_b}</w:tcBorders></w:tcPr>{c2}</w:tc>'
-                f'<w:tc><w:tcPr><w:tcW w:w="{widths[3]}" w:type="dxa"/><w:tcBorders>{subtle_b}</w:tcBorders></w:tcPr>{c3}</w:tc>'
-                f'<w:tc><w:tcPr><w:tcW w:w="{widths[4]}" w:type="dxa"/><w:tcBorders>{subtle_b}</w:tcBorders></w:tcPr>{c4}</w:tc>'
+                f'<w:tc><w:tcPr><w:tcW w:w="{widths[0]}" w:type="dxa"/>'
+                f"<w:tcBorders>{subtle_b}</w:tcBorders></w:tcPr>{c0}</w:tc>"
+                f'<w:tc><w:tcPr><w:tcW w:w="{widths[1]}" w:type="dxa"/>'
+                f"<w:tcBorders>{subtle_b}</w:tcBorders></w:tcPr>{c1}</w:tc>"
+                f'<w:tc><w:tcPr><w:tcW w:w="{widths[2]}" w:type="dxa"/>'
+                f"<w:tcBorders>{sep_b}</w:tcBorders></w:tcPr>{c2}</w:tc>"
+                f'<w:tc><w:tcPr><w:tcW w:w="{widths[3]}" w:type="dxa"/>'
+                f"<w:tcBorders>{subtle_b}</w:tcBorders></w:tcPr>{c3}</w:tc>"
+                f'<w:tc><w:tcPr><w:tcW w:w="{widths[4]}" w:type="dxa"/>'
+                f"<w:tcBorders>{subtle_b}</w:tcBorders></w:tcPr>{c4}</w:tc>"
                 "</w:tr>"
             )
         return (
@@ -1232,7 +1259,7 @@ def _glossary_table_xml(band: GlossaryBand) -> str:
         c0 = _p_xml(ar, sz_cs=22, sz_latin=18, rtl=True, jc="right", after=0, line=230)
         c1 = _p_xml(en, sz_cs=22, sz_latin=18, rtl=False, jc="left", after=0, line=230)
         trs.append(
-            f'<w:tr><w:trPr><w:cantSplit/></w:trPr>'
+            f"<w:tr><w:trPr><w:cantSplit/></w:trPr>"
             f'<w:tc><w:tcPr><w:tcW w:w="{ar_w}" w:type="dxa"/><w:tcBorders>{subtle_b}</w:tcBorders></w:tcPr>{c0}</w:tc>'
             f'<w:tc><w:tcPr><w:tcW w:w="{en_w}" w:type="dxa"/><w:tcBorders>{subtle_b}</w:tcBorders></w:tcPr>{c1}</w:tc>'
             "</w:tr>"
@@ -1244,7 +1271,7 @@ def _glossary_table_xml(band: GlossaryBand) -> str:
         '<w:tblLayout w:type="fixed"/>'
         '<w:tblCellMar><w:top w:w="25" w:type="dxa"/><w:bottom w:w="25" w:type="dxa"/>'
         '<w:left w:w="80" w:type="dxa"/><w:right w:w="80" w:type="dxa"/></w:tblCellMar>'
-        f"</w:tblPr><w:tblGrid><w:gridCol w:w=\"{ar_w}\"/><w:gridCol w:w=\"{en_w}\"/></w:tblGrid>{''.join(trs)}</w:tbl>"
+        f'</w:tblPr><w:tblGrid><w:gridCol w:w="{ar_w}"/><w:gridCol w:w="{en_w}"/></w:tblGrid>{"".join(trs)}</w:tbl>'
     )
 
 
@@ -1340,12 +1367,12 @@ def spatial_docx_bytes(
             elif b.kind == "paragraph":
                 if _is_latin_dominant(b.text):
                     out.append(
-                        _p_xml(b.text, sz_cs=sz_cs, sz_latin=sz_la, rtl=False, jc="left", after=after_val, line=line_val)
+                        _p_xml(
+                            b.text, sz_cs=sz_cs, sz_latin=sz_la, rtl=False, jc="left", after=after_val, line=line_val
+                        )
                     )
                 else:
-                    out.append(
-                        _p_xml(b.text, sz_cs=sz_cs, sz_latin=sz_la, jc="both", after=after_val, line=line_val)
-                    )
+                    out.append(_p_xml(b.text, sz_cs=sz_cs, sz_latin=sz_la, jc="both", after=after_val, line=line_val))
             elif b.kind == "couplet":
                 r_txt = b.parts[0] if b.parts else ""
                 l_txt = b.parts[1] if len(b.parts) > 1 else ""
@@ -1359,7 +1386,8 @@ def spatial_docx_bytes(
                     f'<w:tblLayout w:type="fixed"/></w:tblPr>'
                     f'<w:tblGrid><w:gridCol w:w="{hw}"/><w:gridCol w:w="{container_w_dxa - hw}"/></w:tblGrid>'
                     f'<w:tr><w:tc><w:tcPr><w:tcW w:w="{hw}" w:type="dxa"/></w:tcPr>{p_r}</w:tc>'
-                    f'<w:tc><w:tcPr><w:tcW w:w="{container_w_dxa - hw}" w:type="dxa"/></w:tcPr>{p_l}</w:tc></w:tr></w:tbl>'
+                    f'<w:tc><w:tcPr><w:tcW w:w="{container_w_dxa - hw}" w:type="dxa"/>'
+                    f"</w:tcPr>{p_l}</w:tc></w:tr></w:tbl>"
                 )
             elif b.kind == "marginalia":
                 out.append(
@@ -1514,16 +1542,20 @@ def spatial_docx_bytes(
                     after_val=after_val,
                     img_scale=img_scale,
                 )
-                sep_cell = '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="120" w:lineRule="auto"/></w:pPr></w:p>'
+                sep_cell = (
+                    '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="120" w:lineRule="auto"/></w:pPr></w:p>'
+                )
                 body_parts.append(
                     f'<w:tbl><w:tblPr><w:bidiVisual/><w:tblW w:w="{PRINT_W_DXA}" w:type="dxa"/><w:jc w:val="center"/>'
-                    f"{no_borders}<w:tblLayout w:type=\"fixed\"/>{zero_mar}</w:tblPr>"
+                    f'{no_borders}<w:tblLayout w:type="fixed"/>{zero_mar}</w:tblPr>'
                     f'<w:tblGrid><w:gridCol w:w="{COL_W_DXA}"/><w:gridCol w:w="{GUTTER_DXA}"/>'
                     f'<w:gridCol w:w="{COL_W_DXA}"/></w:tblGrid>'
                     "<w:tr>"
-                    f'<w:tc><w:tcPr><w:tcW w:w="{COL_W_DXA}" w:type="dxa"/><w:vAlign w:val="top"/></w:tcPr>{r_xml}</w:tc>'
+                    f'<w:tc><w:tcPr><w:tcW w:w="{COL_W_DXA}" w:type="dxa"/>'
+                    f'<w:vAlign w:val="top"/></w:tcPr>{r_xml}</w:tc>'
                     f'<w:tc><w:tcPr><w:tcW w:w="{GUTTER_DXA}" w:type="dxa"/></w:tcPr>{sep_cell}</w:tc>'
-                    f'<w:tc><w:tcPr><w:tcW w:w="{COL_W_DXA}" w:type="dxa"/><w:vAlign w:val="top"/></w:tcPr>{l_xml}</w:tc>'
+                    f'<w:tc><w:tcPr><w:tcW w:w="{COL_W_DXA}" w:type="dxa"/>'
+                    f'<w:vAlign w:val="top"/></w:tcPr>{l_xml}</w:tc>'
                     "</w:tr></w:tbl>"
                 )
 
@@ -1601,7 +1633,8 @@ def spatial_docx_bytes(
             '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" '
             'xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" '
             'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
-            f"<dc:title>{_xml_clean(title)}</dc:title><dc:language>ar</dc:language><dc:creator>SIRAG Arabic OCR</dc:creator>"
+            f"<dc:title>{_xml_clean(title)}</dc:title><dc:language>ar</dc:language>"
+            "<dc:creator>SIRAG Arabic OCR</dc:creator>"
             f'<dcterms:modified xsi:type="dcterms:W3CDTF">{modified}</dcterms:modified></cp:coreProperties>'
         ),
         "word/_rels/document.xml.rels": (

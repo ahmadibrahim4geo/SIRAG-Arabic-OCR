@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "preferred_response_language": "ar",
+  "pr_workflow": {
+    "strategy": "direct_main_authorized",
+    "default_branch": "main",
+    "allowed_branch_prefixes": [
+      "feat/",
+      "fix/",
+      "docs/",
+      "test/",
+      "chore/",
+      "refactor/",
+      "ci/"
+    ],
+    "require_linked_issue": false,
+    "require_local_preflight": true,
+    "require_ci_green_before_merge": true,
+    "merge_strategy": "merge",
+    "delete_branch_after_merge": true,
+    "auto_scaffold_templates": false,
+    "allow_direct_main_push": true
+  },
+  "strict_actions_pinning": false
+}

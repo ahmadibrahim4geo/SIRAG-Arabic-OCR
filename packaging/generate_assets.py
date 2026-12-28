@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+
 from PIL import Image, ImageDraw, ImageFont
 
 PKG_DIR = Path(__file__).resolve().parent
@@ -20,12 +21,12 @@ ROOT_DIR = PKG_DIR.parent
 BRAND_DIR = ROOT_DIR / "assets" / "branding"
 
 # Official SIRAG Brand Palette (RGB)
-BANNER_DARK = (6, 47, 40)      # #062F28
-DEEP_GREEN = (11, 77, 44)      # #0B4D2C
-WARM_GOLD = (192, 138, 20)     # #C08A14
-LIGHT_GOLD = (231, 185, 75)    # #E7B94B
-CREAM = (248, 245, 233)        # #F8F5E9
-DARK_SUPPORT = (30, 42, 36)    # #1E2A24
+BANNER_DARK = (6, 47, 40)  # #062F28
+DEEP_GREEN = (11, 77, 44)  # #0B4D2C
+WARM_GOLD = (192, 138, 20)  # #C08A14
+LIGHT_GOLD = (231, 185, 75)  # #E7B94B
+CREAM = (248, 245, 233)  # #F8F5E9
+DARK_SUPPORT = (30, 42, 36)  # #1E2A24
 
 DEFAULT_SVG_MASTER = BRAND_DIR / "sirag-ocr-emblem.svg"
 

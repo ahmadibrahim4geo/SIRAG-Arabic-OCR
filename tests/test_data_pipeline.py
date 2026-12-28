@@ -361,8 +361,8 @@ def test_synth_batch_stream_rejects_unencodable_corpus_and_bounds_render_failure
     torch = pytest.importorskip("torch")
     assert torch is not None
     import data.synth_lines as synth_lines
-    from train.reader import SynthBatchStream
     from sirag_ocr.alphabet import DEFAULT_ALPHABET
+    from train.reader import SynthBatchStream
 
     # 1. Corpus with only out-of-alphabet characters fails immediately instead of looping forever.
     with pytest.raises(ValueError, match="no lines encodable"):
@@ -406,8 +406,8 @@ def test_ctc_min_steps_counts_repeated_adjacent_labels(tmp_path: Path):
     from PIL import Image
 
     pytest.importorskip("torch")
-    from train.reader import augment_real_ink, ctc_min_steps, load_tsv_lines
     from sirag_ocr.alphabet import DEFAULT_ALPHABET
+    from train.reader import augment_real_ink, ctc_min_steps, load_tsv_lines
 
     assert ctc_min_steps([5, 5, 5, 5, 5]) == 9
     assert ctc_min_steps([1, 2, 3, 4, 5]) == 5
@@ -426,6 +426,28 @@ def test_ctc_min_steps_counts_repeated_adjacent_labels(tmp_path: Path):
     for seed in range(40):
         aug = augment_real_ink(base_ink, ctc_min_steps([5, 5, 5, 5, 5]), random.Random(seed))
         assert (aug.shape[1] + 3) // 4 >= 9
+
+
+def test_reader_epoch_budget_and_selection_score_helpers():
+    import pytest
+
+    pytest.importorskip("torch")
+    from train.reader import compute_epoch_budget, selection_score
+
+    # Default with --data: one full pass per epoch (no hidden 4x repetition)
+    assert compute_epoch_budget(495, None, 4) == (495, 124)
+    assert compute_epoch_budget(2, None, 2) == (2, 1)
+    # Explicit --steps-per-epoch sets optimizer steps; synthetic-only default stays 500 steps
+    assert compute_epoch_budget(495, 500, 4) == (2000, 500)
+    assert compute_epoch_budget(0, None, 4) == (2000, 500)
+
+    val = {"cer_strict": 0.02}
+    extra = {"cer_strict": 0.04}
+    assert selection_score(None, None, 0.5) is None
+    assert selection_score(val, None, 0.5) == 0.02
+    assert selection_score(val, extra, 0.0) == 0.02
+    assert selection_score(val, extra, 0.5) == pytest.approx(0.03)
+    assert selection_score(None, extra, 0.5) == 0.04
 
 
 def test_train_optional_dependencies_include_scipy():
@@ -485,8 +507,8 @@ def test_synth_batch_stream_is_deterministic_for_fixed_seed():
     import pytest
 
     torch = pytest.importorskip("torch")
-    from train.reader import SynthBatchStream
     from sirag_ocr.alphabet import DEFAULT_ALPHABET
+    from train.reader import SynthBatchStream
 
     corpus = [
         "بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ",

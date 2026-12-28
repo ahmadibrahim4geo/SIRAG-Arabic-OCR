@@ -6,13 +6,17 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: tables-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   evaluate:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
       - name: Install pinned renderer and CPU dependencies
         run: |
           uv venv --python 3.12
@@ -26,7 +30,7 @@ jobs:
           .venv/bin/python -m eval.tables generate out/fixtures --font out/resources/Amiri-Regular.ttf
           echo '47ff6901b15beeed614abfa83596936e389fe9007f2347dec444f8a8e2780191  out/fixtures/truth.json' | sha256sum --check
           .venv/bin/python -m eval.tables score out/fixtures --models out/resources --out out/scores.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: table-evaluation

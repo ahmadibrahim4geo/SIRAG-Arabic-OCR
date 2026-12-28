@@ -19,7 +19,9 @@ from __future__ import annotations
 
 import argparse
 import math
+import os
 import random
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -156,7 +158,16 @@ def discover_fonts(fonts_dir: Path | None = None) -> list[FontSpec]:
         for ext in ("*.ttf", "*.otf"):
             candidates.extend(sorted(fonts_dir.rglob(ext)))
     if not candidates:
-        for sys_dir in (Path("/usr/share/fonts"), Path("/usr/local/share/fonts"), Path.home() / ".local/share/fonts"):
+        system_dirs = [
+            Path("/usr/share/fonts"),
+            Path("/usr/local/share/fonts"),
+            Path.home() / ".local/share/fonts",
+            Path("/System/Library/Fonts"),
+            Path("/Library/Fonts"),
+        ]
+        if sys.platform.startswith("win"):
+            system_dirs.append(Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts")
+        for sys_dir in system_dirs:
             if sys_dir.exists():
                 for ext in ("*.ttf", "*.otf"):
                     candidates.extend(sorted(sys_dir.rglob(ext)))

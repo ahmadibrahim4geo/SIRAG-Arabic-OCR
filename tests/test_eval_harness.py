@@ -1317,7 +1317,7 @@ def test_direct_script_execution_help() -> None:
 _NUQTA_MISRAJ_CACHE = MISRAJ_CACHE_DIR
 # Where eval/fetch_acceptance_fixtures.py's snapshot_download puts the files, honouring HF_HOME / HF_HUB_CACHE.
 _SALAH_SIRAG_OCR_V1_CACHE = (
-    Path(HF_HUB_CACHE) / f"datasets--{HF_PRED_REPO.replace('/', '--')}" / "snapshots" / HF_PRED_COMMIT / "sirag_ocr-v1"
+    Path(HF_HUB_CACHE) / f"datasets--{HF_PRED_REPO.replace('/', '--')}" / "snapshots" / HF_PRED_COMMIT / "waraqa-v1"
 )
 _REQUIRE_ACCEPTANCE = os.environ.get("SIRAG_OCR_REQUIRE_ACCEPTANCE") == "1"
 
@@ -1357,7 +1357,8 @@ def test_acceptance_salah_misraj_mars_exact(filename: str, expected_mars: float)
 
 def test_acceptance_salah_sirag_ocr_v1_exact() -> None:
     _require_or_skip(
-        _SALAH_SIRAG_OCR_V1_CACHE / "scores_page.misraj.json", "Cached Salah sirag_ocr-v1 HF predictions not present locally"
+        _SALAH_SIRAG_OCR_V1_CACHE / "scores_page.misraj.json",
+        "Cached Salah waraqa-v1 (formerly sirag_ocr-v1) HF predictions not present locally",
     )
     lock = load_lock(DEFAULT_LOCK_PATH)
     pub_misraj = next(iter(json.loads((_SALAH_SIRAG_OCR_V1_CACHE / "scores_page.misraj.json").read_text()).values()))

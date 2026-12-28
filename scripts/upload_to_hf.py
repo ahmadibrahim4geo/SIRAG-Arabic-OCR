@@ -34,7 +34,10 @@ def main() -> int:
     )
     parser.add_argument(
         "--message",
-        default="Release SIRAG Arabic OCR v2.0 (v2.onnx, v2-int8.onnx, v2.safetensors, 5 book ONNX models & clean Model Card)",
+        default=(
+            "Release SIRAG Arabic OCR v2.0 (v2.onnx, v2-int8.onnx, v2.safetensors, 5 book ONNX models"
+            " & clean Model Card)"
+        ),
         help="Commit message on Hugging Face Hub.",
     )
     args = parser.parse_args()

@@ -491,7 +491,9 @@ def docx_bytes(
             if preserve_layout:
                 if page_has_content:
                     body.append(
-                        f"<w:p><w:pPr>{_sect_pr(current_cols, compact_margins=True, section_type='nextPage')}</w:pPr></w:p>"
+                        f"<w:p><w:pPr>"
+                        f"{_sect_pr(current_cols, compact_margins=True, section_type='nextPage')}"
+                        f"</w:pPr></w:p>"
                     )
                     page_has_content = False
                 current_cols = b.cols
@@ -533,7 +535,9 @@ def docx_bytes(
             rel = image(b.src)
             if rel is None:
                 continue
-            max_height = 6.5 if (preserve_layout and current_cols == 2 and not b.wide) else (8.0 if b.kind == "figure" else 0.5)
+            max_height = (
+                6.5 if (preserve_layout and current_cols == 2 and not b.wide) else (8.0 if b.kind == "figure" else 0.5)
+            )
             max_w = col_width_emu if (preserve_layout and current_cols == 2 and not b.wide) else TEXT_WIDTH_EMU
             body.append(_picture(rel, len(body) + 1, sizes[b.src], max_height, b.caption, max_width_emu=max_w))
             if b.caption:

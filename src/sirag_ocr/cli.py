@@ -66,7 +66,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--hybrid-digital",
         action="store_true",
-        help="books: use 100%% lossless digital text on clean Word-exported PDFs, auto-falling back to OCR on scans/corrupted CMaps",
+        help=(
+            "books: use 100%% lossless digital text on clean Word-exported PDFs, "
+            "auto-falling back to OCR on scans/corrupted CMaps"
+        ),
     )
     parser.add_argument(
         "--diacritics",
@@ -81,6 +84,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--no-crop", action="store_true", help="lines: do not auto-crop margins")
     parser.add_argument("--no-split", action="store_true", help="lines: read as one line without splitting")
+    parser.add_argument(
+        "--tta",
+        action="store_true",
+        help="lines: max-accuracy mode - average three contrast views per line (about 3x slower)",
+    )
     parser.add_argument("--no-english", action="store_true", help="books: disable secondary English reader")
     parser.add_argument("-V", action="version", version=f"SIRAG Arabic OCR {__version__}")
     args = parser.parse_args(argv)
@@ -89,7 +97,9 @@ def main(argv: list[str] | None = None) -> int:
     if is_book:
         return _book(args)
     ocr = _load_line_reader(args)
-    texts = ocr.read_many(args.inputs, crop=not args.no_crop, split=not args.no_split)
+    texts = ocr.read_many(
+        args.inputs, crop=not args.no_crop, split=not args.no_split, tta=bool(getattr(args, "tta", False))
+    )
     for path, text in zip(args.inputs, texts):
         print(text if len(args.inputs) == 1 else f"{path}\t{text}")
     return 0

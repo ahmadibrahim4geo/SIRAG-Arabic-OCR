@@ -291,7 +291,7 @@ def test_release_defaults_and_parallel_chunk_planning(tmp_path: Path):
     from sirag_ocr.ocr import DEFAULT_VERSION, HUB_REPO, LINE_HEIGHT
 
     assert HUB_REPO == "ahmadibrahim4geo/SIRAG-Arabic-OCR"
-    assert DEFAULT_VERSION == "v1"
+    assert DEFAULT_VERSION == "v2"
     assert LINE_HEIGHT == 64
 
     imgs = [tmp_path / f"p{i}.png" for i in range(3)]
@@ -2115,7 +2115,7 @@ def test_cli_line_mode_honors_model_dir_offline(tmp_path: Path, monkeypatch, cap
         def from_hub(cls, *args, **kwargs):
             raise AssertionError("from_hub must not be called when --model-dir is provided")
 
-        def read_many(self, inputs, crop=True, split=True):
+        def read_many(self, inputs, crop=True, split=True, tta=None):
             return ["نتيجة محلية"] * len(inputs)
 
     monkeypatch.setattr(cli, "SiragOCR", _FakeSiragOCR)
@@ -2151,6 +2151,7 @@ def test_resolve_model_paths_never_falls_back_reader_to_auxiliary_hub(monkeypatc
         return f"/fake/{repo_id}/{filename}"
 
     import importlib
+
     convert_mod = importlib.import_module("sirag_ocr.book.convert")
     monkeypatch.setattr(convert_mod, "bundled_model_dir", lambda: None)
     monkeypatch.setattr(huggingface_hub, "hf_hub_download", _fake_download)
@@ -2162,7 +2163,9 @@ def test_resolve_model_paths_never_falls_back_reader_to_auxiliary_hub(monkeypatc
 
     # Auxiliary book models still cleanly fall back to aux_repo_id when primary reader exists.
     calls.clear()
-    resolved = resolve_model_paths(version="v1", repo_id="ahmadibrahim4geo/SIRAG-Arabic-OCR", aux_repo_id="iw4p/ketab-ocr")
+    resolved = resolve_model_paths(
+        version="v1", repo_id="ahmadibrahim4geo/SIRAG-Arabic-OCR", aux_repo_id="iw4p/ketab-ocr"
+    )
     assert resolved.reader == "/fake/ahmadibrahim4geo/SIRAG-Arabic-OCR/models/v1.onnx"
     assert resolved.lines == "/fake/iw4p/ketab-ocr/book/lines.onnx"
 

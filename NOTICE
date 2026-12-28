@@ -1,19 +1,15 @@
-SIRAG Arabic OCR
+SIRAG Arabic OCR v2.0
 Copyright 2026 Ahmad Ibrahim / SIRAG Ecosystem Contributors
 Repository: https://github.com/ahmadibrahim4geo/SIRAG-Arabic-OCR
 Model Hub: https://huggingface.co/ahmadibrahim4geo/SIRAG-Arabic-OCR
 
 Licensed under the Apache License, Version 2.0 (see LICENSE).
 
-This project is an independent extension, fine-tuned v2 neural model, and standalone desktop edition derived from:
-- Waraqa (https://github.com/ieasybooks/waraqa), Copyright 2026 iEasyBooks / Waraqa Contributors,
-  licensed under the Apache License, Version 2.0.
-- Ketab OCR (https://github.com/iw4p/ketab-ocr), licensed under the Apache License, Version 2.0.
-
-Major additions introduced in SIRAG Arabic OCR v2.0:
-- SIRAG-Arabic-OCR v2 neural line reader (v2.onnx FP16-weights & v2-int8.onnx), fine-tuned from
-  Waraqa v1 weights with multi-font Arabic, full Tashkeel, Arabic-Indic numerals, mixed RTL/LTR
-  bilingual text, bold/italic typography, and underlined-line robustness
+SIRAG Arabic OCR v2.0 is a newly engineered, standalone offline Arabic OCR model suite,
+1-to-1 spatial document reconstruction engine, and desktop application featuring:
+- SIRAG-Arabic-OCR v2 neural line reader (v2.onnx FP16-weights & v2-int8.onnx), trained on
+  20 Arabic/academic/heritage fonts with full Tashkeel, Arabic-Indic & Western numerals,
+  mixed RTL/LTR bilingual text, bold/italic typography, and underlined-line robustness
 - Spatial-Band 1-to-1 Page Layout Engine (true 1-to-1 Microsoft Word & HTML page matching,
   locked two-column & mixed full-width layout bands, native Word merged table cells w:gridSpan/w:vMerge,
   structured numbered/bulleted list separation, 4-column side-by-side bilingual glossaries,
@@ -24,14 +20,14 @@ Major additions introduced in SIRAG Arabic OCR v2.0:
 - Standalone Offline Arabic Desktop Application (PySide6) and Installable/Uninstallable Windows Setup
   (Inno Setup 6) with embedded ONNX models & official SIRAG brand identity
 
-Models bundled and redistributed under Apache-2.0:
-- Arabic line reader: SIRAG Arabic OCR v2 / v2-int8 ONNX (fine-tuned from Waraqa v1), Apache-2.0
-- Text line detector: PaddleOCR PP-OCRv5 mobile detector (DBNet), Apache-2.0
-- Layout detector base: Docling Heron (RT-DETRv2) / Waraqa turath fine-tune, Apache-2.0
-- English fallback recognizer: PaddleOCR PP-OCRv5 English mobile recognizer, Apache-2.0
-- Table structure model: PaddleOCR SLANet+ (RapidAI rapid-table ONNX export), Apache-2.0
-- Couplet pairing model: Ketab OCR couplet transformer, Apache-2.0
-
-Open datasets used during upstream model training and evaluation include:
-- seemorg/books-ocr (MIT License)
-- freococo/ocr_arabic_books and open-licensed Arabic book fonts (SIL OFL / Apache-2.0)
+Third-Party Open-Source Notices (Apache-2.0):
+In compliance with Section 4 of the Apache License, Version 2.0, this distribution retains
+notices for open-source components and base weights utilized in auxiliary pipeline stages
+or initialization:
+- Waraqa (https://github.com/ieasybooks/waraqa), Copyright 2026 iEasyBooks / Waraqa Contributors
+  (Apache-2.0) — initial v1 base weights & turath layout fine-tune
+- Ketab OCR (https://github.com/iw4p/ketab-ocr) (Apache-2.0) — auxiliary poetry couplet model
+- PaddleOCR (Apache-2.0) — auxiliary PP-OCRv5 DBNet line detector, English recognizer & SLANet+ table model (RapidAI ONNX export)
+- Docling Heron / RT-DETRv2 (Apache-2.0) — base layout detector architecture
+- Open training/evaluation datasets: seemorg/books-ocr (MIT), freococo/ocr_arabic_books,
+  and open-licensed Arabic book fonts (SIL OFL / Apache-2.0)

@@ -19,9 +19,7 @@ _ARABIC_RE = re.compile(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]")
 _LATIN_RE = re.compile(r"[A-Za-z]")
 _DIGITS_ONLY_RE = re.compile(r"^[\s\-–—()\[\]۰-۹٠-٩0-9.:/]+$")
 _TERMINAL_PUNCT_RE = re.compile(r"[.؟!:؛\u06D4\u061F…»\")\]]\s*$")
-_SUBHEADING_CUE_RE = re.compile(
-    r"^(?:مراجع مختارة|المراجع|المصادر|تطبيق ميداني|ملحوظة|ملاحظة)\s*[:：]"
-)
+_SUBHEADING_CUE_RE = re.compile(r"^(?:مراجع مختارة|المراجع|المصادر|تطبيق ميداني|ملحوظة|ملاحظة)\s*[:：]")
 _SEEALSO_CUE_RE = re.compile(r"^(?:راجع|انظر)\s*[:：]")
 
 
@@ -57,7 +55,9 @@ def is_vertical_edge_noise(
 
 
 def looks_like_subheading_cue(text: str) -> bool:
-    """Return True for recurring encyclopedia subheadings (e.g. 'راجع:', 'مراجع مختارة:') often mislabeled as captions."""
+    """Return True for recurring encyclopedia subheadings (e.g. 'راجع:', 'مراجع مختارة:') often
+    mislabeled as captions.
+    """
     return bool(_SUBHEADING_CUE_RE.match((text or "").strip()))
 
 
@@ -83,10 +83,10 @@ def _split_merged_bilingual(text: str) -> tuple[str, str] | None:
     # Check for contiguous Arabic/Latin blocks (either Arabic-then-Latin or Latin-then-Arabic)
     kinds = []
     for tok in tokens:
-        a, l = _script_counts(tok)
-        if a > l and a > 0:
+        a, la = _script_counts(tok)
+        if a > la and a > 0:
             kinds.append("ar")
-        elif l > a and l > 0:
+        elif la > a and la > 0:
             kinds.append("la")
         else:
             kinds.append("neu")
@@ -197,10 +197,10 @@ def detect_bilingual_glossary_rows(page: Page) -> list[tuple[str, str]] | None:
                 ar_parts = []
                 la_parts = []
                 for ln in grp_rtl:
-                    a, l = _script_counts(ln.text)
-                    if a > l and a > 0:
+                    a, la = _script_counts(ln.text)
+                    if a > la and a > 0:
                         ar_parts.append(ln.text.strip())
-                    elif l > a and l > 0:
+                    elif la > a and la > 0:
                         la_parts.append(ln.text.strip())
                 if ar_parts and la_parts:
                     paired_rows.append((" ".join(ar_parts), " ".join(reversed(la_parts))))
@@ -230,7 +230,6 @@ def detect_page_columns(page: Page) -> int:
         for a in page.assets
         if a.label in ("picture", "table")
     ]
-    all_boxes = content_boxes + asset_boxes
     if len(content_boxes) < 6:
         return 1
 
@@ -286,9 +285,7 @@ def optimize_image_bytes(
     with Image.open(io.BytesIO(raw_bytes)) as im:
         im.load()
         orig_size = im.size
-        has_transparency = im.mode in ("RGBA", "LA", "PA", "RGBa") or (
-            im.mode == "P" and "transparency" in im.info
-        )
+        has_transparency = im.mode in ("RGBA", "LA", "PA", "RGBa") or (im.mode == "P" and "transparency" in im.info)
         work = im
         if max(work.size) > max_dim:
             scale = max_dim / max(work.size)

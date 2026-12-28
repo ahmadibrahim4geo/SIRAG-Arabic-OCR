@@ -4,6 +4,7 @@ __pycache__/
 .venv/
 .pytest_cache/
 .ruff_cache/
+.gqg/
 dist/
 build/
 out/
@@ -31,6 +32,3 @@ SIRAG_Arabic_OCR_Installer/
 Waraqa_Portable/
 File Tisting/
 hf_release/
-train/build_v2_dataset.py
-train/V2_TRAINING_PLAN.md
-train/run_v2_train.ps1

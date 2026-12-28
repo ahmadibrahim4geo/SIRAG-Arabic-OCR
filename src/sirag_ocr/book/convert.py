@@ -660,7 +660,18 @@ def _stage_analyzed_page(
 def _worker_run_chunk(
     args: tuple[str, str | None, str | None, str | None, list[int] | None, str, list[int], int, bool, str],
 ) -> list[tuple[int, dict, str | None, dict[str, str]]]:
-    path_str, canonical_pdf, snap_str, pdf_sha, page_nums, stage_str, indices, total, hybrid_digital, diacritics_mode = args
+    (
+        path_str,
+        canonical_pdf,
+        snap_str,
+        pdf_sha,
+        page_nums,
+        stage_str,
+        indices,
+        total,
+        hybrid_digital,
+        diacritics_mode,
+    ) = args
     assert _WORKER_MODELS is not None
     stage = Path(stage_str)
     supplied = Path(path_str)
@@ -879,9 +890,7 @@ def build_outputs(
         else (_load_prior_manifest(out_dir) if out_dir.is_dir() else _PriorManifest(exists=False, artifact_digests={}))
     )
 
-    needs_searchable_pdf = any(
-        p.source is not None and (force_searchable_pdf or not p.source.has_text) for p in pages
-    )
+    needs_searchable_pdf = any(p.source is not None and (force_searchable_pdf or not p.source.has_text) for p in pages)
     early_roots = ["book.epub", "book.html", "book.md", "book.docx", "book.jsonl", "book.txt", "manifest.json"]
     if needs_searchable_pdf:
         early_roots.append("searchable.pdf")
