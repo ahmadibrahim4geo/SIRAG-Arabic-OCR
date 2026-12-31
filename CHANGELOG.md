@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.0.1](https://github.com/ahmadibrahim4geo/SIRAG-Arabic-OCR/compare/v3.0.0...v3.0.1) (2026-12-31)
+
+
+### Documentation
+
+* cross-link live Hugging Face Space demo across README and GitHub Pages ([331fc16](https://github.com/ahmadibrahim4geo/SIRAG-Arabic-OCR/commit/331fc16c0bf112ca6642901b00cc6968add4a534))
+
 ## [3.0.0](https://github.com/ahmadibrahim4geo/SIRAG-Arabic-OCR/compare/v2.0.0...v3.0.0) (2026-12-31)
 
 
