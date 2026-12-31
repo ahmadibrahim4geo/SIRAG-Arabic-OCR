@@ -17,7 +17,7 @@
 [![Offline ONNX](https://img.shields.io/badge/Models-8_Embedded_ONNX_(157.1_MB)-0B4D2C.svg)](#architecture--embedded-models)
 
 **الروابط الرسمية | Official Links:**  
-[🌐 صفحة المشروع (Project Portal)](https://ahmadibrahim4geo.github.io/SIRAG-Arabic-OCR/) · [🤗 النموذج على Hugging Face](https://huggingface.co/ahmadibrahim4geo/SIRAG-Arabic-OCR) · [⬇ تحميل مثبّت Windows v3.0.0](https://github.com/ahmadibrahim4geo/SIRAG-Arabic-OCR/releases/tag/v3.0.0) · [👤 معرض أعمال المطوّر (Ahmad Ibrahim)](https://ahmadibrahim4geo.github.io/AhmadIbrahim.Portfolio_Preview/)
+[🚀 تجربة حية في المتصفح (HF Space)](https://huggingface.co/spaces/ahmadibrahim4geo/SIRAG-Arabic-OCR) · [🌐 صفحة المشروع (Project Portal)](https://ahmadibrahim4geo.github.io/SIRAG-Arabic-OCR/) · [🤗 النموذج على Hugging Face](https://huggingface.co/ahmadibrahim4geo/SIRAG-Arabic-OCR) · [⬇ تحميل مثبّت Windows v3.0.0](https://github.com/ahmadibrahim4geo/SIRAG-Arabic-OCR/releases/tag/v3.0.0) · [👤 معرض أعمال المطوّر (Ahmad Ibrahim)](https://ahmadibrahim4geo.github.io/AhmadIbrahim.Portfolio_Preview/)
 
 </div>
 
