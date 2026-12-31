@@ -1059,9 +1059,11 @@ def _order(ids, boxes, texts, roles, pairs, hm, *, asset_boxes: Mapping[Role, Bo
     """
     left_of = dict(pairs)
 
-    # Classical matn layer comes first on the page before its sharh commentary,
-    # keeping any chapter/section headings printed above the matn box ahead of it.
-    matn_ids = [i for i in ids if roles[i] == Role.MATN and i not in left_of.values()]
+    # Classical matn layer comes first on the page ONLY when accompanied by a sharh commentary
+    # layer. Without sharh (e.g. Quran pages where some surahs get labeled matn and others body),
+    # keep matn lines in normal top-to-bottom vertical flow so surah/paragraph order never flips.
+    has_sharh = any(roles[i] == Role.SHARH for i in ids)
+    matn_ids = [i for i in ids if has_sharh and roles[i] == Role.MATN and i not in left_of.values()]
     matn_flow: list[int] = []
     for col in columns(matn_ids, boxes, hm):
         for i in sorted(col, key=lambda i: boxes[i][1]):
@@ -1090,8 +1092,9 @@ def _order(ids, boxes, texts, roles, pairs, hm, *, asset_boxes: Mapping[Role, Bo
     )
     late_headers = [i for i in raw_headers if i not in header]
 
+    flow_roles = FLOWING if has_sharh else (*FLOWING, Role.MATN)
     main = [
-        i for i in ids if (roles[i] in FLOWING or i in late_headers) and i not in left_of.values() and i not in pre_set
+        i for i in ids if (roles[i] in flow_roles or i in late_headers) and i not in left_of.values() and i not in pre_set
     ]
     flow, separators = _order_flow(main, boxes, roles, hm, left_of)
     for kind in (Role.TABLE, Role.FIGURE_TEXT):
@@ -1116,4 +1119,19 @@ def _order(ids, boxes, texts, roles, pairs, hm, *, asset_boxes: Mapping[Role, Bo
     ]
     notes = _by_note_number(notes, texts)
     numbers = [i for i in ids if roles[i] == Role.PAGE_NUMBER]
-    return header + pre_matn_headings + matn_flow + flow + marginalia + notes + numbers
+    ordered = header + pre_matn_headings + matn_flow + flow + marginalia + notes + numbers
+    # The page schema requires reading order to cover every retained line exactly once.  Lines
+    # classified OTHER (watermarks/stamps/edge ornaments) are deliberately out of running flow, but
+    # they still exist on the page and must not be dropped from the order permutation.  Preserve the
+    # established semantic flow and append any unplaced lines deterministically by geometry.
+    ordered_set = set(ordered)
+    unique: list[int] = []
+    for i in ordered:
+        if i in ordered_set:
+            unique.append(i)
+            ordered_set.discard(i)
+    missing = sorted(
+        (i for i in ids if i not in set(unique)),
+        key=lambda i: (boxes[i][1], -boxes[i][2]),
+    )
+    return unique + missing

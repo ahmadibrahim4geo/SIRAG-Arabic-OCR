@@ -15,8 +15,12 @@ ARABIC_LETTER = re.compile("[ء-يپچژکگیٱ]")
 BARE_NUMBER = re.compile(r"[0-9۰-۹٠-٩]{1,3}[.\-]?")
 SECTION_NUMBER = re.compile(r"^\s*((?:[0-9۰-۹٠-٩]{1,2}\s*[-–.]\s*){1,4})")
 # Level-1 structural keywords across both classical Islamic (turath) and modern Arabic books.
-MAJOR_CHAPTER_WORD = re.compile(r"^\s*(?:ال)?(كتاب|باب|جزء|مجلد|قسم|سورة|دفتر|مقدمة|خاتمة)\b")
-MINOR_CHAPTER_WORD = re.compile(r"^\s*(?:ال)?(فصل|مبحث|مطلب|مسألة|فرع|تنبيه|فائدة|قاعدة|تمهيد|بخش)\b")
+MAJOR_CHAPTER_WORD = re.compile(
+    r"^\s*(?:ال)?(كتاب|باب|جزء|مجلد|قسم|سورة|دفتر|مقدمة|خاتمة|ملخص|مستخلص|مراجع|مصادر|ملاحق|ملحق)\b"
+)
+MINOR_CHAPTER_WORD = re.compile(
+    r"^\s*(?:ال)?(فصل|مبحث|مطلب|مسألة|فرع|تنبيه|فائدة|قاعدة|تمهيد|بخش|منهجية|نتائج|توصيات)\b"
+)
 
 
 @dataclass

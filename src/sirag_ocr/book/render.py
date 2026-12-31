@@ -15,6 +15,8 @@ from dataclasses import dataclass, field
 from html import escape
 from urllib.parse import quote
 
+from .academic import is_appendix_heading, is_bibliography_heading
+from .equations import latex_to_mathml, wrap_inline_academic_equations
 from .geometry import contains_center, line_height
 from .layout_fidelity import (
     detect_bilingual_glossary_rows,
@@ -44,6 +46,7 @@ from .page import (
 )
 from .roles import OUT_OF_FLOW, Role
 from .rules import columns
+from .table_export import html_table, table_from_block
 
 NOTE_START = re.compile(r"^[\(\[]?[0-9۰-۹٠-٩*]")
 TERM_NOTE = re.compile(r"^[^.:]{1,40}\.\s*[0-9۰-۹٠-٩]{1,3}\s*:")
@@ -53,9 +56,10 @@ NUMBER_START = re.compile(r"^[0-9۰-۹٠-٩]")
 CSS = (
     "body{direction:rtl;font-family:'Amiri','Traditional Arabic',serif;line-height:1.9}"
     " blockquote.matn{margin:.6em 0;padding:.5em .9em;border-right:3px solid #555;background:#f8f6f0}"
-    " p.sharh{margin:.5em 0}"
+    " p.sharh{margin:.5em 0} p.bib{margin:.35em 0;padding-right:1.8em;text-indent:-1.8em}"
     " .beyt{display:flex;justify-content:space-between;margin:.2em 2em} .beyt span{width:45%;text-align:center}"
     " figure{text-align:center} figure img{max-width:100%} .orn{text-align:center} .orn img{max-height:2em}"
+    " div.eq{margin:.8em 0;text-align:center;font-size:1.08em;overflow-x:auto}"
     " aside.margin{font-size:.88em;border-right:2px dashed #888;padding-right:.7em;margin:.4em 0;color:#333}"
     " aside.fn{font-size:.85em;border-top:1px solid #999;padding-top:.2em}"
     " table{border-collapse:collapse;margin:auto} td{border:1px solid #888;padding:.2em .5em}"
@@ -98,17 +102,26 @@ class _Flow:
 
 
 class BookRenderer:
-    def __init__(self, *, page_breaks: bool = False, preserve_layout: bool = False) -> None:
+    def __init__(
+        self,
+        *,
+        page_breaks: bool = False,
+        preserve_layout: bool = False,
+        academic_citations: bool = False,
+    ) -> None:
         self.page_breaks = page_breaks or preserve_layout
         self.preserve_layout = preserve_layout
+        self.academic_citations = academic_citations
         self.headings: list[Heading] = []
         self.chunks: list[str] = []
         self._flow = _Flow()
         self._source: str | None = None
         self._page_index: int | None = None
+        self._in_bibliography: bool = False
+        self._pending_page_cite: str | None = None
 
     def render(self, pages: Sequence[Page]) -> list[str]:
-        for page in pages:
+        for idx, page in enumerate(pages, start=1):
             source = page.source.pdf if page.source else None
             page_index = page.source.index if page.source else None
             discontinuous = source != self._source or (
@@ -116,9 +129,19 @@ class BookRenderer:
             )
             if self.chunks and discontinuous:
                 self._close()
+                self._pending_page_cite = None
+            elif self.academic_citations and self._flow.para and not self.page_breaks:
+                # Flush previous page's footnotes cleanly to their owning chunk while keeping the split sentence open!
+                if self._flow.margins or self._flow.notes:
+                    self.chunks[-1] = "\n".join(
+                        part for part in (self.chunks[-1], *self._flow.margins, *self._flow.notes) if part
+                    )
+                    self._flow.margins, self._flow.notes = [], []
             self._source = source
             self._page_index = page_index
             self.chunks.append(self._page(page))
+            p_label = page.printed_page or str(page.page_number if page.page_number is not None else idx)
+            self._pending_page_cite = p_label if (self.academic_citations and self._flow.para) else None
             if self.page_breaks:
                 self._close()
         self._close()
@@ -187,7 +210,7 @@ class BookRenderer:
         in_asset = {
             i
             for a in p.assets
-            if a.label in ("table", "picture") and not a.text
+            if (a.label in ("table", "picture") or (a.label == "formula" and bool(a.raw_text.strip()))) and not a.text
             for i, x in enumerate(lines)
             if contains_center(a.box, x.box)
         }
@@ -215,7 +238,10 @@ class BookRenderer:
             p.order,
             lines,
             p.assets,
-            anchor_asset=lambda a: a.label in ("table", "picture") and not a.text,
+            anchor_asset=lambda a: (
+                a.label in ("table", "picture") or (a.label == "formula" and bool(a.raw_text.strip()))
+            )
+            and not a.text,
         )
         emitted_assets: set[int] = set()
         deferred_assets: list[int] = []
@@ -566,22 +592,52 @@ class BookRenderer:
                 )
             elif line.role == Role.HEADING or i in rescued_headings:
                 flush()
+                self._pending_page_cite = None
                 if i in rescued_headings:
                     text = line.text
                     done.add(i)
                 else:
                     text = self._heading_text(p, i, done, line_sides=line_sides, asset_sides=asset_sides)
+                if is_bibliography_heading(text):
+                    self._in_bibliography = True
+                elif is_appendix_heading(text):
+                    self._in_bibliography = False
                 anchor = f"h{len(self.headings)}"
                 self.headings.append(Heading(text, len(self.chunks), anchor))
                 out.append(f'<h3 id="{anchor}">{escape(text)}</h3>')
             else:
-                para_class = "sharh" if line.role == Role.SHARH or (has_matn and line.role == Role.BODY) else ""
-                if line.start or line.role == Role.CAPTION or (self._flow.para and self._flow.para_class != para_class):
+                if self._in_bibliography:
+                    para_class = "bib"
+                elif line.role == Role.SHARH or (has_matn and line.role == Role.BODY):
+                    para_class = "sharh"
+                else:
+                    para_class = ""
+                bib_new_entry = bool(
+                    self._in_bibliography
+                    and self._flow.para
+                    and (
+                        line.text.lstrip().startswith(("•", "-", "–", "*"))
+                        or self._flow.para[-1].rstrip().endswith((".", "۔", "؟"))
+                    )
+                )
+                if (
+                    line.start
+                    or bib_new_entry
+                    or line.role == Role.CAPTION
+                    or (self._flow.para and self._flow.para_class != para_class)
+                ):
+                    if self._pending_page_cite and self._flow.para:
+                        self._flow.para[-1] = f"{self._flow.para[-1]} [ص {self._pending_page_cite}]"
+                        self._pending_page_cite = None
                     flush()
+                if self._pending_page_cite and self._flow.para:
+                    self._flow.para[-1] = f"{self._flow.para[-1]} [ص {self._pending_page_cite}]"
+                    self._pending_page_cite = None
                 if not self._flow.para:
                     self._flow.para_chunk = len(self.chunks)
                 self._flow.para_class = para_class
-                self._flow.para.append(line.text)
+                line_txt = wrap_inline_academic_equations(line.text) if self.academic_citations else line.text
+                self._flow.para.append(line_txt)
 
         close_code()
         if self._flow.matn:
@@ -670,13 +726,19 @@ def _asset_html(
 ) -> str:
     cap_ids = [i for i in a.caption_lines if not skip_captions or i not in skip_captions]
     caption = " ".join(lines[i].text for i in cap_ids)
-    if a.label == "table" and any(c.strip() for row in a.cells for c in row):
+    if a.label == "table" and (a.table_grid or any(c.strip() for row in a.cells for c in row)):
+        model = table_from_block(a)
+        if model is not None:
+            return html_table(model, caption=caption)
         rows = "".join(
             "<tr>" + "".join(f"<td{_span(a.spans, r, k)}>{escape(c)}</td>" for k, c in enumerate(row)) + "</tr>"
             for r, row in enumerate(a.cells)
         )
         return f"<table>{f'<caption>{escape(caption)}</caption>' if caption else ''}{rows}</table>"
     href = _asset_href(a.file)
+    if a.label == "formula" and a.raw_text.strip():
+        mml = latex_to_mathml(a.raw_text.strip(), display=True)
+        return f'<div class="eq" data-latex="{escape(a.raw_text.strip(), quote=True)}" data-src="assets/{href}">{mml}</div>'
     if a.label == "ornament":
         return f'<div class="orn"><img src="assets/{href}" alt=""/></div>'
     figcaption = f"<figcaption>{escape(caption)}</figcaption>" if caption else ""

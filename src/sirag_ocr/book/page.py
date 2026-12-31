@@ -3,16 +3,66 @@
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from ._paths import _is_valid_sha256_hex
-from .geometry import contains_center
+from .geometry import (
+    EMU_PER_PT,
+    TWIP_PER_PT,
+    contains_center,
+    pt_to_emu,
+    pt_to_px,
+    pt_to_twip,
+    px_to_emu,
+    px_to_pt,
+    px_to_twip,
+)
 from .roles import OUT_OF_FLOW, Role
 
-SCHEMA_VERSION = 1
+# Page record schema v2 adds a unified, validated ``elements`` inventory (A28) on top of the
+# v1 lines/assets/order format.  ``Page.from_dict`` still accepts v1 records and migrates them
+# deterministically; ``to_dict`` always writes v2.  The output-directory manifest schema is
+# versioned separately (``convert.MANIFEST_SCHEMA_VERSION``) so v1 manifests stay readable.
+SCHEMA_VERSION = 2
+LEGACY_SCHEMA_VERSIONS = (1,)
+SUPPORTED_SCHEMA_VERSIONS = (1, 2)
+ELEMENT_REQUIRED_KEYS = frozenset(
+    {
+        "id",
+        "type",
+        "index",
+        "role",
+        "bbox",
+        "polygon",
+        "reading_order",
+        "direction",
+        "text",
+        "raw_text",
+        "source",
+        "confidence",
+        "image_origin",
+        "file",
+        "caption_ids",
+        "table_grid",
+    }
+)
+_ARABIC_LETTER_RE = re.compile(r"[\u0621-\u064A\u066E-\u06D3\u06D5\u06EE-\u06EF\u06FA-\u06FF\u0750-\u077F\u08A0-\u08FF]")
+_LATIN_LETTER_RE = re.compile(r"[A-Za-z\u00C0-\u024F]")
 _GlyphSlot = tuple[str, float, float, float, float]
+
+
+def infer_direction(text: str) -> str:
+    """Return ``rtl``/``ltr``/``auto`` from letter counts without trusting weak/neutral-only text."""
+    arabic = len(_ARABIC_LETTER_RE.findall(text or ""))
+    latin = len(_LATIN_LETTER_RE.findall(text or ""))
+    if arabic > 0 and arabic >= latin:
+        return "rtl"
+    if latin > 0:
+        return "ltr"
+    return "auto"
 
 
 def _x_overlaps(a: Sequence[float], b: Sequence[float]) -> bool:
@@ -801,6 +851,13 @@ class Line:
     role: Role = Role.BODY
     start: bool = False  # starts a paragraph (or heading, matn block, footnote, couplet)
     reader: str = "sirag_ocr"  # "english" when the English fallback reader's text was kept
+    # A28 element metadata: pre-normalisation text where available, explicit direction, provenance
+    # (digital PDF text layer vs OCR), reader confidence and optional non-rectangular polygon.
+    raw_text: str = ""
+    direction: str = ""
+    source: str = ""
+    confidence: float | None = None
+    polygon: list[list[float]] | None = None
 
 
 @dataclass
@@ -813,6 +870,12 @@ class Asset:
     spans: list[list[list[int]]] = field(default_factory=list)  # tables: [rowspan, colspan] per cell
     caption_lines: list[int] = field(default_factory=list)
     text: bool = False  # picture made mostly of text lines (chart of labelled boxes)
+    table_source: str = ""  # pdf_vector, slanet_plus, table_lines (empty for non-digital/legacy assets)
+    table_grid: dict[str, Any] | None = None  # canonical TableGrid JSON (A30)
+    # A28 asset metadata: image origin, provenance (digital/OCR), optional raw text.
+    origin: str = ""
+    source: str = ""
+    raw_text: str = ""
 
 
 @dataclass(frozen=True)
@@ -825,9 +888,13 @@ class Source:
     has_text: bool = False  # the PDF page already carries real text (no text layer needed)
     scan: bool = False  # the page is one big image
     sha256: str | None = None  # SHA-256 hex digest of the source PDF bytes
+    width_pt: float | None = None  # rendered page width in PDF points (size after page rotation)
+    height_pt: float | None = None  # rendered page height in PDF points
+    rotation: int = 0  # clockwise page rotation stored in the PDF (0/90/180/270)
+    crop_box: tuple[float, float, float, float] | None = None  # CropBox in PDF points (llx, lly, urx, ury)
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
             "pdf": self.pdf,
             "sha256": self.sha256,
             "index": self.index,
@@ -835,6 +902,17 @@ class Source:
             "has_text": self.has_text,
             "scan": self.scan,
         }
+        # Keep legacy schema compact for manually constructed Source objects, but persist real PDF
+        # page geometry (A39) for every page read from a PDF.
+        if self.width_pt is not None:
+            data["width_pt"] = float(self.width_pt)
+        if self.height_pt is not None:
+            data["height_pt"] = float(self.height_pt)
+        if self.rotation:
+            data["rotation"] = int(self.rotation)
+        if self.crop_box is not None:
+            data["crop_box"] = [float(v) for v in self.crop_box]
+        return data
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> Source:
@@ -856,7 +934,65 @@ class Source:
         scan = d.get("scan", False)
         if not isinstance(has_text, bool) or not isinstance(scan, bool):
             raise ValueError("source.has_text and source.scan must be booleans")
-        return cls(pdf=pdf, index=index, scale=float(scale), has_text=has_text, scan=scan, sha256=sha256)
+        width_pt = d.get("width_pt")
+        height_pt = d.get("height_pt")
+        for name, value in (("width_pt", width_pt), ("height_pt", height_pt)):
+            if value is not None and (
+                isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0
+            ):
+                raise ValueError(f"source.{name} must be a positive finite number or absent")
+        rotation = d.get("rotation", 0)
+        if isinstance(rotation, bool) or not isinstance(rotation, int) or rotation % 90 != 0:
+            raise ValueError("source.rotation must be a multiple of 90 degrees")
+        raw_crop = d.get("crop_box")
+        crop_box: tuple[float, float, float, float] | None = None
+        if raw_crop is not None:
+            if not isinstance(raw_crop, (list, tuple)) or len(raw_crop) != 4:
+                raise ValueError("source.crop_box must be four numbers or absent")
+            vals: list[float] = []
+            for v in raw_crop:
+                if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+                    raise ValueError("source.crop_box must contain finite numbers")
+                vals.append(float(v))
+            if vals[2] <= vals[0] or vals[3] <= vals[1]:
+                raise ValueError("source.crop_box must have positive width and height")
+            crop_box = (vals[0], vals[1], vals[2], vals[3])
+        return cls(
+            pdf=pdf,
+            index=index,
+            scale=float(scale),
+            has_text=has_text,
+            scan=scan,
+            sha256=sha256,
+            width_pt=float(width_pt) if width_pt is not None else None,
+            height_pt=float(height_pt) if height_pt is not None else None,
+            rotation=rotation % 360,
+            crop_box=crop_box,
+        )
+
+    # Pixel <-> point <-> twip/EMU coordinate helpers (A39)
+    def px_to_pt(self, value: float) -> float:
+        return px_to_pt(value, self.scale)
+
+    def pt_to_px(self, value: float) -> float:
+        return pt_to_px(value, self.scale)
+
+    def px_box_to_pt(self, box: Sequence[float]) -> tuple[float, float, float, float]:
+        return tuple(px_to_pt(v, self.scale) for v in box)  # type: ignore[return-value]
+
+    def pt_box_to_px(self, box: Sequence[float]) -> tuple[float, float, float, float]:
+        return tuple(pt_to_px(v, self.scale) for v in box)  # type: ignore[return-value]
+
+    def px_to_twip(self, value: float) -> int:
+        return px_to_twip(value, self.scale)
+
+    def px_to_emu(self, value: float) -> int:
+        return px_to_emu(value, self.scale)
+
+    def page_size_pt(self) -> tuple[float, float] | None:
+        if self.width_pt is not None and self.height_pt is not None:
+            return self.width_pt, self.height_pt
+        return None
 
 
 @dataclass
@@ -895,8 +1031,33 @@ class Page:
     @property
     def printed_page(self) -> str | None:
         """Detected printed page number on this page, if any."""
-        nums = [line.text.strip() for line in self.in_order() if line.role == Role.PAGE_NUMBER and line.text.strip()]
-        return " ".join(nums) if nums else None
+        candidates: list[tuple[float, str]] = []
+        h = float(self.height or 0)
+        for line in self.in_order():
+            if line.role != Role.PAGE_NUMBER:
+                continue
+            txt = line.text.strip()
+            if not txt:
+                continue
+            # Reject multi-number concatenations (table footers/index dumps) and >5-digit codes.
+            num_tokens = re.findall(r"[0-9٠-٩۰-۹]+", txt)
+            if len(num_tokens) > 2 or any(len(tok) > 5 for tok in num_tokens):
+                continue
+            if len(txt) > 24:
+                continue
+            if h > 0:
+                y0, y1 = float(line.box[1]), float(line.box[3])
+                in_margin = y1 <= 0.16 * h or y0 >= 0.84 * h
+                if not in_margin:
+                    continue
+                edge_dist = min(y0, max(0.0, h - y1))
+            else:
+                edge_dist = 0.0
+            candidates.append((edge_dist, txt))
+        if not candidates:
+            return None
+        candidates.sort(key=lambda item: item[0])
+        return candidates[0][1]
 
     @property
     def text(self) -> str:
@@ -1242,6 +1403,140 @@ class Page:
             done.add(i)
         return grouped
 
+    def _line_element_id(self, index: int) -> str:
+        return f"{self.name}:L{index:04d}"
+
+    def _asset_element_id(self, index: int) -> str:
+        return f"{self.name}:A{index:04d}"
+
+    def _validate_structure(self) -> None:
+        """Reject dangling references and malformed reading order before serialization (A28)."""
+        n = len(self.lines)
+        if self.order:
+            if (
+                len(self.order) != n
+                or any(type(i) is not int for i in self.order)
+                or sorted(self.order) != list(range(n))
+            ):
+                raise ValueError("page.order must list every line index exactly once")
+        for pair in self.pairs:
+            if len(pair) != 2 or any(type(i) is not int or not (0 <= i < n) for i in pair):
+                raise ValueError(f"page.pairs contains an out-of-range line reference {pair!r}")
+        for entry in self.entries:
+            if len(entry) != 2 or any(type(i) is not int or not (0 <= i < n) for i in entry):
+                raise ValueError(f"page.entries contains an out-of-range line reference {entry!r}")
+        for i, line in enumerate(self.lines):
+            if line.direction and line.direction not in ("rtl", "ltr", "auto"):
+                raise ValueError(f"line {i} has invalid direction {line.direction!r}")
+            if line.source and line.source not in ("ocr", "digital"):
+                raise ValueError(f"line {i} has invalid source {line.source!r}")
+            if line.confidence is not None:
+                if (
+                    isinstance(line.confidence, bool)
+                    or not isinstance(line.confidence, (int, float))
+                    or not math.isfinite(line.confidence)
+                    or not (0.0 <= float(line.confidence) <= 1.0)
+                ):
+                    raise ValueError(f"line {i} confidence must be a finite number in [0, 1] or null")
+            if line.polygon is not None:
+                if len(line.polygon) < 3 or any(len(point) != 2 for point in line.polygon):
+                    raise ValueError(f"line {i} polygon must have at least three [x, y] points")
+        for k, asset in enumerate(self.assets):
+            if asset.source and asset.source not in ("ocr", "digital"):
+                raise ValueError(f"asset {k} has invalid source {asset.source!r}")
+            if asset.table_grid is not None and not isinstance(asset.table_grid, Mapping):
+                raise ValueError(f"asset {k} table_grid must be an object or null")
+            for i in asset.caption_lines:
+                if type(i) is not int or not (0 <= i < n):
+                    raise ValueError(f"asset {k} caption_lines contains out-of-range line index {i!r}")
+
+    def build_elements(self) -> list[dict[str, Any]]:
+        """Return the unified schema-v2 element inventory with deterministic reading order.
+
+        Every line and every asset is represented exactly once.  Line element IDs are
+        ``<page>:L<index>`` and asset IDs ``<page>:A<index>``; they are stable across
+        serialization and v1->v2 migration.  Assets anchored inside a line are emitted directly
+        before that line, and remaining assets follow in geometric order.
+        """
+        self._validate_structure()
+        order = list(self.order) if self.order else list(range(len(self.lines)))
+        anchored, unanchored = plan_inline_assets(order, self.lines, self.assets)
+        sequence: list[tuple[str, int]] = []
+        for i in order:
+            for k in anchored.get(i, []):
+                sequence.append(("asset", k))
+            sequence.append(("line", i))
+        for k in sorted(unanchored, key=lambda idx: (self.assets[idx].box[1], self.assets[idx].box[0], idx)):
+            sequence.append(("asset", k))
+        expected = {("line", i) for i in range(len(self.lines))} | {
+            ("asset", k) for k in range(len(self.assets))
+        }
+        if len(sequence) != len(expected) or set(sequence) != expected:
+            raise ValueError("element inventory does not cover every line and asset exactly once")
+
+        elements: list[dict[str, Any]] = []
+        for rank, (kind, index) in enumerate(sequence):
+            if kind == "line":
+                line = self.lines[index]
+                direction = line.direction or infer_direction(line.text)
+                elements.append(
+                    {
+                        "id": self._line_element_id(index),
+                        "type": "line",
+                        "index": index,
+                        "role": str(line.role),
+                        "bbox": [int(v) for v in line.box],
+                        "polygon": (
+                            [[float(x), float(y)] for x, y in line.polygon] if line.polygon is not None else None
+                        ),
+                        "reading_order": rank,
+                        "direction": direction,
+                        "text": line.text,
+                        "raw_text": line.raw_text if line.raw_text != "" else line.text,
+                        "source": line.source or "ocr",
+                        "confidence": float(line.confidence) if line.confidence is not None else None,
+                        "image_origin": None,
+                        "file": None,
+                        "caption_ids": [],
+                        "table_grid": None,
+                    }
+                )
+                continue
+            asset = self.assets[index]
+            grid = asset.table_grid
+            direction = "auto"
+            if grid is not None:
+                raw_direction = grid.get("direction")
+                if isinstance(raw_direction, str) and raw_direction in ("rtl", "ltr", "auto"):
+                    direction = raw_direction
+                else:
+                    direction = infer_direction(" ".join(cell for row in asset.cells for cell in row))
+            elif asset.cells:
+                direction = infer_direction(" ".join(cell for row in asset.cells for cell in row))
+            source = asset.source or ("digital" if asset.table_source == "pdf_vector" else "ocr")
+            origin = asset.origin or ("pdf_vector_table" if asset.table_source == "pdf_vector" else "page_render_crop")
+            elements.append(
+                {
+                    "id": self._asset_element_id(index),
+                    "type": "asset",
+                    "index": index,
+                    "role": asset.label,
+                    "bbox": [int(v) for v in asset.box],
+                    "polygon": None,
+                    "reading_order": rank,
+                    "direction": direction,
+                    "text": "",
+                    "raw_text": asset.raw_text,
+                    "source": source,
+                    "confidence": float(asset.score),
+                    "image_origin": origin,
+                    "file": asset.file,
+                    "caption_ids": [self._line_element_id(i) for i in asset.caption_lines],
+                    "table_grid": asset.table_grid,
+                }
+            )
+        return elements
+
     def to_record(self, page: int | None = None) -> dict[str, Any]:
         """Compact per-page record written to ``book.jsonl``."""
         record: dict[str, Any] = {
@@ -1258,6 +1553,7 @@ class Page:
         return record
 
     def to_dict(self) -> dict[str, Any]:
+        elements = self.build_elements()
         d = asdict(self)
         for line in d["lines"]:
             line["role"] = str(line["role"])
@@ -1275,6 +1571,7 @@ class Page:
             "source_name": d["source_name"],
             "image_path": d["image_path"],
             "source": self.source.to_dict() if self.source is not None else None,
+            "elements": elements,
         }
 
     @classmethod
@@ -1282,9 +1579,9 @@ class Page:
         if not isinstance(d, Mapping):
             raise ValueError("page record must be a JSON object")
         version = d.get("schema_version")
-        if type(version) is not int or version != SCHEMA_VERSION:
+        if type(version) is not int or version not in SUPPORTED_SCHEMA_VERSIONS:
             raise ValueError(
-                f"unsupported page schema_version {version!r} (expected {SCHEMA_VERSION}); "
+                f"unsupported page schema_version {version!r} (expected one of {SUPPORTED_SCHEMA_VERSIONS}); "
                 "regenerate into a fresh output directory"
             )
         name = d.get("name")
@@ -1320,7 +1617,7 @@ class Page:
             or not isinstance(raw_entries, list)
         ):
             raise ValueError("page lines, order, pairs, assets, and entries must be lists")
-        return cls(
+        page = cls(
             name=name,
             width=width,
             height=height,
@@ -1334,3 +1631,35 @@ class Page:
             source_name=source_name,
             image_path=image_path,
         )
+        # Validate legacy structural references even for v1 migration, and build the canonical
+        # element inventory.  Schema v2 must carry the exact inventory: missing/duplicate/edited
+        # elements are rejected instead of being silently dropped.
+        expected_elements = page.build_elements()
+        if version == 2:
+            raw_elements = d.get("elements")
+            if not isinstance(raw_elements, list):
+                raise ValueError("page.elements must be a list for schema_version 2")
+            seen_ids: set[str] = set()
+            for position, item in enumerate(raw_elements):
+                if not isinstance(item, Mapping):
+                    raise ValueError(f"page.elements[{position}] must be an object")
+                missing = ELEMENT_REQUIRED_KEYS - set(item)
+                extra = set(item) - ELEMENT_REQUIRED_KEYS
+                if missing or extra:
+                    raise ValueError(
+                        f"page.elements[{position}] has invalid keys (missing={sorted(missing)}, extra={sorted(extra)})"
+                    )
+                eid = item.get("id")
+                if not isinstance(eid, str) or not eid:
+                    raise ValueError(f"page.elements[{position}].id must be a non-empty string")
+                if eid in seen_ids:
+                    raise ValueError(f"duplicate page element id {eid!r}")
+                seen_ids.add(eid)
+                if item.get("type") not in ("line", "asset"):
+                    raise ValueError(f"page.elements[{position}] has invalid type {item.get('type')!r}")
+            if raw_elements != expected_elements:
+                raise ValueError(
+                    "page.elements does not match the page lines/assets inventory "
+                    "(missing, duplicated, reordered or edited element)"
+                )
+        return page

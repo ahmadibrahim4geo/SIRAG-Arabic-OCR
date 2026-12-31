@@ -1,0 +1,1185 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>سِرَاج للتعرف الضوئي العربي v3.0 | SIRAG Arabic OCR</title>
+  <meta name="description" content="سِرَاج للتعرف الضوئي العربي v3.0 — محرك عربي عصبي مفتوح المصدر يعمل أوفلاين 100% بـ 8 نماذج ONNX مدمجة لتحويل الكتب والوثائق والصور إلى Word و PDF قابل للبحث و Excel بنفس نسق الصفحات 1-إلى-1." />
+  <link rel="icon" type="image/svg+xml" href="assets/branding/sirag-ocr-emblem.svg" />
+  <style>
+    :root {
+      --emerald-950: #041F1A;
+      --emerald-900: #062F28;
+      --emerald-800: #0B4D2C;
+      --emerald-700: #0F663B;
+      --gold-600: #A5740D;
+      --gold-500: #C08A14;
+      --gold-400: #E7B94B;
+      --parchment-100: #F4F1E8;
+      --parchment-50: #FCFBF7;
+      --surface: #FFFFFF;
+      --ink-900: #16231D;
+      --ink-700: #33473E;
+      --ink-500: #556B61;
+      --line: #DCD5C5;
+      --line-strong: #C5D8CD;
+      --tint-green: #EDF5F0;
+      --font-sans: "Segoe UI", "Cairo", "Tahoma", system-ui, -apple-system, sans-serif;
+      --font-mono: "Cascadia Code", "Consolas", ui-monospace, monospace;
+      --radius-sm: 8px;
+      --radius-md: 12px;
+      --radius-lg: 16px;
+      --max-w: 1380px;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html {
+      scroll-behavior: smooth;
+      background: var(--parchment-100);
+      color: var(--ink-900);
+      overflow-x: clip;
+      max-width: 100%;
+    }
+
+    body {
+      margin: 0;
+      font-family: var(--font-sans);
+      font-size: 16px;
+      line-height: 1.65;
+      background: var(--parchment-100);
+      color: var(--ink-900);
+      overflow-x: clip;
+      max-width: 100%;
+    }
+
+    img { display: block; max-width: 100%; height: auto; }
+    a { color: var(--emerald-800); text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
+    a:hover { color: var(--emerald-900); }
+
+    :focus-visible {
+      outline: 2.5px solid var(--gold-500);
+      outline-offset: 3px;
+      border-radius: 4px;
+    }
+
+    .skip-link {
+      position: absolute;
+      inset-inline-start: 16px;
+      top: -60px;
+      background: var(--emerald-900);
+      color: var(--parchment-50);
+      padding: 10px 16px;
+      border-radius: var(--radius-sm);
+      z-index: 200;
+      font-weight: 700;
+      text-decoration: none;
+    }
+    .skip-link:focus { top: 12px; }
+
+    .container {
+      width: 100%;
+      max-width: var(--max-w);
+      margin-inline: auto;
+      padding-inline: clamp(16px, 3vw, 36px);
+    }
+
+    .num {
+      font-variant-numeric: tabular-nums;
+      direction: ltr;
+      unicode-bidi: isolate;
+      display: inline-block;
+    }
+
+    /* Sticky Borderless-to-Hairline Header */
+    .site-header {
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      background: rgba(244, 241, 232, 0.92);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid transparent;
+      transition: border-color 180ms ease-out, background-color 180ms ease-out;
+    }
+    .site-header.scrolled {
+      border-bottom-color: var(--line);
+      background: rgba(252, 251, 247, 0.97);
+    }
+    .header-inner {
+      min-height: 68px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      padding-block: 10px;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+      text-decoration: none;
+      color: var(--emerald-900);
+    }
+    .brand img {
+      width: 40px;
+      height: 40px;
+      border-radius: 9px;
+      flex-shrink: 0;
+    }
+    .brand-name {
+      font-size: 1.05rem;
+      font-weight: 800;
+      color: var(--emerald-900);
+      line-height: 1.2;
+    }
+    .brand-ver {
+      font-size: 0.875rem;
+      font-weight: 700;
+      color: var(--gold-600);
+      margin-inline-start: 6px;
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 22px;
+      flex-wrap: wrap;
+    }
+    .nav-links a {
+      text-decoration: none;
+      font-size: 0.9375rem;
+      font-weight: 600;
+      color: var(--ink-700);
+      padding-block: 6px;
+      transition: color 160ms ease-out;
+    }
+    .nav-links a:hover { color: var(--emerald-800); }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .lang-switch {
+      display: inline-flex;
+      background: #E9E4D8;
+      border: 1px solid var(--line);
+      border-radius: var(--radius-sm);
+      padding: 3px;
+      gap: 2px;
+    }
+    .lang-btn {
+      border: 0;
+      background: transparent;
+      color: var(--ink-700);
+      font-family: inherit;
+      font-size: 0.875rem;
+      font-weight: 700;
+      padding: 6px 12px;
+      min-height: 36px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: background-color 160ms ease-out, color 160ms ease-out;
+    }
+    .lang-btn[aria-pressed="true"] {
+      background: var(--emerald-800);
+      color: var(--parchment-50);
+    }
+
+    /* Buttons (1 Primary CTA per section) */
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      min-height: 48px;
+      padding: 12px 24px;
+      border-radius: var(--radius-md);
+      background: linear-gradient(90deg, var(--emerald-800), var(--emerald-700));
+      color: var(--parchment-50);
+      border: 1.5px solid var(--gold-500);
+      font-family: inherit;
+      font-size: 1rem;
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+      transition: transform 160ms ease-out, border-color 160ms ease-out, background-color 160ms ease-out;
+    }
+    .btn-primary:hover {
+      color: var(--parchment-50);
+      border-color: var(--gold-400);
+      transform: translateY(-1px);
+    }
+
+    .text-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 44px;
+      padding-inline: 6px;
+      font-size: 0.9375rem;
+      font-weight: 700;
+      color: var(--emerald-800);
+      text-decoration: underline;
+    }
+    .text-link:hover { color: var(--emerald-950); }
+
+    /* Opening Editorial Stage + Full-Width Interactive Desktop Showcase */
+    .opening {
+      padding-block: clamp(28px, 4vw, 52px) clamp(32px, 4vw, 56px);
+      border-bottom: 1px solid var(--line);
+    }
+    .opening-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.25fr);
+      gap: clamp(24px, 4vw, 48px);
+      align-items: start;
+    }
+    .opening-copy, .preview-stage, .ecosystem-grid > * {
+      min-width: 0;
+      max-width: 100%;
+    }
+    .opening-copy h1 {
+      margin: 0 0 16px;
+      font-size: clamp(1.75rem, 3.1vw, 2.65rem);
+      line-height: 1.24;
+      font-weight: 800;
+      color: var(--emerald-950);
+    }
+    .opening-lead {
+      margin: 0 0 22px;
+      max-width: 62ch;
+      font-size: 1.03rem;
+      color: var(--ink-700);
+    }
+    .action-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px 16px;
+      margin-bottom: 22px;
+    }
+
+    /* Inline Verified Facts Strip (Swiss Hairline Row — no decorative boxes) */
+    .facts-row {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+      padding-top: 18px;
+      border-top: 1px solid var(--line);
+    }
+    .fact-value {
+      font-size: 1.35rem;
+      font-weight: 800;
+      color: var(--emerald-800);
+      line-height: 1.2;
+    }
+    .fact-label {
+      font-size: 0.875rem;
+      color: var(--ink-500);
+      margin-top: 2px;
+    }
+
+    /* Interactive Screenshot Workbench */
+    .preview-stage {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+    }
+    .preview-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 10px 14px;
+      background: var(--emerald-900);
+      border-bottom: 2px solid var(--gold-500);
+    }
+    .seg-tabs {
+      display: inline-flex;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+    .seg-tab {
+      border: 0;
+      background: rgba(255, 255, 255, 0.08);
+      color: #D5E7DD;
+      font-family: inherit;
+      font-size: 0.875rem;
+      font-weight: 700;
+      padding: 7px 13px;
+      min-height: 38px;
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      transition: background-color 160ms ease-out, color 160ms ease-out;
+    }
+    .seg-tab:hover { background: rgba(231, 185, 75, 0.22); color: #FFFFFF; }
+    .seg-tab[aria-selected="true"] {
+      background: var(--gold-400);
+      color: var(--emerald-950);
+    }
+    .preview-frame {
+      background: var(--parchment-50);
+      padding: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 360px;
+    }
+    .preview-frame img {
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      max-height: 440px;
+      width: 100%;
+      height: auto;
+      object-fit: contain;
+    }
+    .preview-caption {
+      padding: 10px 16px;
+      border-top: 1px solid var(--line);
+      background: var(--parchment-50);
+      font-size: 0.875rem;
+      color: var(--ink-700);
+    }
+
+    /* Sections */
+    .section {
+      padding-block: clamp(36px, 5vw, 64px);
+      border-bottom: 1px solid var(--line);
+    }
+    .section h2 {
+      margin: 0 0 10px;
+      font-size: clamp(1.4rem, 2.2vw, 1.85rem);
+      line-height: 1.3;
+      font-weight: 800;
+      color: var(--emerald-950);
+    }
+    .section-desc {
+      margin: 0 0 24px;
+      max-width: 72ch;
+      font-size: 1rem;
+      color: var(--ink-700);
+    }
+
+    /* Swiss Comparison Table */
+    .table-wrap {
+      width: 100%;
+      overflow-x: auto;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-md);
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      min-width: 640px;
+      font-size: 0.9375rem;
+    }
+    thead th {
+      background: var(--emerald-900);
+      color: var(--parchment-50);
+      text-align: start;
+      padding: 13px 16px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    tbody td {
+      padding: 12px 16px;
+      border-top: 1px solid var(--line);
+      vertical-align: middle;
+    }
+    tbody tr:hover td { background: var(--parchment-50); }
+    .col-highlight {
+      background: var(--tint-green);
+      font-weight: 800;
+      color: var(--emerald-900);
+    }
+    .metric-cell {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .bar-track {
+      width: 104px;
+      height: 8px;
+      background: #E5E0D4;
+      border-radius: 99px;
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+    .bar-fill {
+      height: 100%;
+      background: linear-gradient(90deg, var(--emerald-800), var(--gold-500));
+      border-radius: 99px;
+    }
+    .table-footnote {
+      margin-top: 12px;
+      font-size: 0.875rem;
+      color: var(--ink-500);
+      max-width: 75ch;
+    }
+
+    /* Capabilities Swiss Grid (Flat hairline divisions, zero nested cards) */
+    .cap-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 20px;
+      margin-top: 28px;
+    }
+    .cap-item {
+      padding-top: 16px;
+      border-top: 2px solid var(--emerald-800);
+    }
+    .cap-item h3 {
+      margin: 0 0 6px;
+      font-size: 1.0625rem;
+      font-weight: 800;
+      color: var(--emerald-950);
+    }
+    .cap-item p {
+      margin: 0;
+      font-size: 0.9375rem;
+      color: var(--ink-700);
+      max-width: 60ch;
+    }
+
+    /* Quick-Start Workbench */
+    .workbench {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-md);
+      overflow: hidden;
+    }
+    .wb-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 10px 14px;
+      background: #EFECE3;
+      border-bottom: 1px solid var(--line);
+    }
+    .wb-tabs {
+      display: inline-flex;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+    .wb-tab {
+      border: 0;
+      background: transparent;
+      color: var(--ink-700);
+      font-family: inherit;
+      font-size: 0.9375rem;
+      font-weight: 700;
+      padding: 8px 14px;
+      min-height: 40px;
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      transition: background-color 160ms ease-out, color 160ms ease-out;
+    }
+    .wb-tab[aria-selected="true"] {
+      background: var(--emerald-800);
+      color: var(--parchment-50);
+    }
+    .copy-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .btn-copy {
+      border: 1px solid var(--line-strong);
+      background: var(--tint-green);
+      color: var(--emerald-900);
+      font-family: inherit;
+      font-size: 0.875rem;
+      font-weight: 700;
+      padding: 8px 14px;
+      min-height: 40px;
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      transition: background-color 160ms ease-out, border-color 160ms ease-out;
+    }
+    .btn-copy:hover { background: #DCECE4; border-color: var(--emerald-800); }
+    .copy-status {
+      font-size: 0.875rem;
+      font-weight: 700;
+      color: var(--emerald-800);
+      min-width: 72px;
+    }
+    .code-pane {
+      margin: 0;
+      padding: 18px 20px;
+      background: var(--emerald-950);
+      color: #E2EFE8;
+      font-family: var(--font-mono);
+      font-size: 0.9rem;
+      line-height: 1.65;
+      overflow-x: auto;
+      direction: ltr;
+      text-align: left;
+    }
+
+    /* Cross-Links & Developer Band */
+    .ecosystem-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+      gap: clamp(24px, 4vw, 48px);
+      align-items: start;
+    }
+    .link-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      border-top: 1px solid var(--line);
+    }
+    .link-list li {
+      border-bottom: 1px solid var(--line);
+    }
+    .link-list a {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 6px 12px;
+      padding: 14px 4px;
+      text-decoration: none;
+      color: var(--emerald-950);
+      font-weight: 700;
+      font-size: 1rem;
+      transition: color 160ms ease-out;
+    }
+    .link-list a:hover { color: var(--emerald-800); }
+    .link-meta {
+      font-size: 0.875rem;
+      font-weight: 500;
+      color: var(--ink-500);
+    }
+
+    /* Footer */
+    .site-footer {
+      padding-block: 28px;
+      background: var(--emerald-950);
+      color: #CBE0D5;
+      font-size: 0.9375rem;
+    }
+    .footer-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .site-footer a { color: var(--gold-400); }
+    .site-footer a:hover { color: #FFFFFF; }
+
+    @media (max-width: 980px) {
+      .opening-grid, .ecosystem-grid { grid-template-columns: 1fr; }
+      .cap-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 640px) {
+      .cap-grid { grid-template-columns: 1fr; }
+      .facts-row { grid-template-columns: 1fr; gap: 12px; }
+      .nav-links, .header-hf-link { display: none; }
+      .brand-name { font-size: 0.95rem; }
+      .btn-primary { width: 100%; }
+      .preview-frame { min-height: 200px; padding: 10px; }
+      .seg-tab { padding: 6px 10px; font-size: 0.82rem; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after { transition: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <a href="#main" class="skip-link" data-i18n="skip">انتقل إلى المحتوى الرئيسي</a>
+
+  <header class="site-header" id="siteHeader">
+    <div class="container header-inner">
+      <a class="brand" href="#main">
+        <img src="assets/branding/sirag-ocr-emblem.svg" alt="شعار سِرَاج للتعرف الضوئي العربي" width="40" height="40" />
+        <span>
+          <span class="brand-name" data-i18n="brandName" data-ar="سِرَاج للتعرف الضوئي العربي" data-en="SIRAG Arabic OCR">سِرَاج للتعرف الضوئي العربي</span>
+          <span class="brand-ver num">v3.0.0</span>
+        </span>
+      </a>
+
+      <nav class="nav-links" aria-label="التنقل الرئيسي">
+        <a href="#benchmarks" data-i18n="navBench">نتائج الدقة</a>
+        <a href="#models" data-i18n="navModels">النماذج الثمانية</a>
+        <a href="#quickstart" data-i18n="navStart">التشغيل والأوامر</a>
+        <a href="#developer" data-i18n="navDev">المطوّر والروابط</a>
+      </nav>
+
+      <div class="header-actions">
+        <a class="text-link header-hf-link" href="https://huggingface.co/ahmadibrahim4geo/SIRAG-Arabic-OCR" target="_blank" rel="noopener noreferrer">Hugging Face</a>
+        <div class="lang-switch" role="group" aria-label="تبديل اللغة" data-lang-toggle>
+          <button type="button" class="lang-btn" id="btnAr" data-lang="ar" aria-pressed="true">عربي</button>
+          <button type="button" class="lang-btn" id="btnEn" data-lang="en" aria-pressed="false">EN</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- Opening Section: Value + Single Primary CTA + Interactive Desktop Showcase -->
+    <section class="opening">
+      <div class="container opening-grid">
+        <div class="opening-copy">
+          <h1 data-i18n="heroTitle">حوّل الكتب والمستندات العربية إلى Word و PDF قابل للبحث بدقة <bdi class="num">99.28%</bdi> أوفلاين</h1>
+          <p class="opening-lead" data-i18n="heroLead">
+            الإصدار الثالث من سِرَاج للتعرف الضوئي العربي يجمع 8 نماذج ONNX مدمجة بحجم 157.1 MB فقط لتحويل الكتب الممسوحة والملفات الرقمية والصور إلى Word بنسق 1-إلى-1، وExcel للجداول، ومعادلات OMML/MathML، مع حفظ التشكيل الكامل دون إنترنت.
+          </p>
+
+          <div class="action-row">
+            <a class="btn-primary" href="https://github.com/ahmadibrahim4geo/SIRAG-Arabic-OCR/releases/download/v3.0.0/SIRAG-Arabic-OCR-Setup-3.0.0.exe">
+              <span data-i18n="ctaDownload" data-ar="تحميل مثبّت Windows v3.0.0" data-en="Download Windows Setup v3.0.0">تحميل مثبّت Windows v3.0.0</span>
+            </a>
+            <a class="text-link" href="https://huggingface.co/ahmadibrahim4geo/SIRAG-Arabic-OCR" target="_blank" rel="noopener noreferrer" data-i18n="ctaHf">استعراض النماذج على Hugging Face</a>
+            <a class="text-link" href="https://github.com/ahmadibrahim4geo/SIRAG-Arabic-OCR" target="_blank" rel="noopener noreferrer" data-i18n="ctaGh">المستودع على GitHub</a>
+          </div>
+
+          <div class="facts-row" aria-label="الأرقام المرجعية للإصدار الثالث">
+            <div>
+              <div class="fact-value num">0.717%</div>
+              <div class="fact-label" data-i18n="factCer">معدل خطأ الحروف Strict CER على اختبار الكتب</div>
+            </div>
+            <div>
+              <div class="fact-value num">157.1 MB</div>
+              <div class="fact-label" data-i18n="factSize">حجم 8 نماذج ONNX كاملة أوفلاين (تقليص 31%)</div>
+            </div>
+            <div>
+              <div class="fact-value num">100%</div>
+              <div class="fact-label" data-i18n="factEq">صلاحية معادلات OMML / MathML عبر 7 أنماط</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="preview-stage" aria-label="معاينة شاشات التطبيق">
+          <div class="preview-toolbar">
+            <div class="seg-tabs" role="tablist" aria-label="شاشات البرنامج">
+              <button type="button" class="seg-tab" role="tab" aria-selected="true" data-shot="main" data-i18n="shotMain">الشاشة الرئيسية</button>
+              <button type="button" class="seg-tab" role="tab" aria-selected="false" data-shot="settings" data-i18n="shotSettings">الإعدادات والعتاد</button>
+              <button type="button" class="seg-tab" role="tab" aria-selected="false" data-shot="splash" data-i18n="shotSplash">شاشة البداية</button>
+              <button type="button" class="seg-tab" role="tab" aria-selected="false" data-shot="about" data-i18n="shotAbout">عن البرنامج</button>
+            </div>
+          </div>
+          <div class="preview-frame">
+            <img id="previewImg" src="assets/branding/gui_main.png" alt="الشاشة الرئيسية لتطبيق سِرَاج للتعرف الضوئي العربي الإصدار الثالث" width="1080" height="700" />
+          </div>
+          <div class="preview-caption" id="previewCaption" data-i18n="capMain">
+            قائمة ملفات متعددة بلا تمرير أفقي مع عرض فوري للملفات الناتجة والمعاينة النصية وسجل العمليات الحي لكل ملف على حدة.
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Benchmarks Section -->
+    <section class="section" id="benchmarks">
+      <div class="container">
+        <h2 data-i18n="benchTitle">نتائج التقييم القابلة لإعادة الإنتاج مقارنةً بالإصدارات السابقة</h2>
+        <p class="section-desc" data-i18n="benchDesc">
+          قياسات محلية فعلية على معالج CPU باستخدام ONNX Runtime ضمن ملفات التحقق المرفقة في المستودع.
+        </p>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th data-i18n="thMetric">المقياس ومجموعة الاختبار</th>
+                <th><bdi dir="ltr">v1.onnx</bdi></th>
+                <th><bdi dir="ltr">v2.0</bdi></th>
+                <th data-i18n="thV3">الإصدار v3.0.0 (النموذج الجديد)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td data-i18n="rowHoldoutCer">Strict CER على اختبار الكتب الحقيقي (192 سطراً، أقل = أفضل)</td>
+                <td><span class="num">1.104%</span></td>
+                <td><span class="num">0.800%</span></td>
+                <td class="col-highlight"><div class="metric-cell"><span class="num">0.717%</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 96%;"></span></span></div></td>
+              </tr>
+              <tr>
+                <td data-i18n="rowExact">نسبة التطابق الحرفي الكامل للسطر Exact Match (أعلى = أفضل)</td>
+                <td><span class="num">58.33%</span></td>
+                <td><span class="num">64.58%</span></td>
+                <td class="col-highlight"><div class="metric-cell"><span class="num">70.83%</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 71%;"></span></span></div></td>
+              </tr>
+              <tr>
+                <td data-i18n="rowStress">Strict CER على مجموعة الضغط الصعبة (316 سطراً، أقل = أفضل)</td>
+                <td><span class="num">—</span></td>
+                <td><span class="num">5.549%</span></td>
+                <td class="col-highlight"><div class="metric-cell"><span class="num">5.002%</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 85%;"></span></span></div></td>
+              </tr>
+              <tr>
+                <td data-i18n="rowStressExact">التطابق الكامل على مجموعة الضغط (أعلى = أفضل)</td>
+                <td><span class="num">—</span></td>
+                <td><span class="num">45.25%</span></td>
+                <td class="col-highlight"><div class="metric-cell"><span class="num">54.75%</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 55%;"></span></span></div></td>
+              </tr>
+              <tr>
+                <td data-i18n="rowBundle">حجم حزمة النماذج المدمجة الكاملة</td>
+                <td><span class="num">227.5 MB</span></td>
+                <td><span class="num">227.5 MB (7)</span></td>
+                <td class="col-highlight"><div class="metric-cell"><span class="num">157.1 MB (8)</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 88%;"></span></span></div></td>
+              </tr>
+              <tr>
+                <td data-i18n="rowEq">المعادلات العلمية + تصحيح الكاميرا + دمج الجداول متعددة الصفحات</td>
+                <td data-i18n="no">غير مدعوم</td>
+                <td data-i18n="partial">جزئي</td>
+                <td class="col-highlight" data-i18n="yesFull">مدعوم بالكامل (OMML + MathML 100%)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p class="table-footnote" data-i18n="benchNote">
+          المصدر: <bdi dir="ltr">runs/v6_academic_eval.json</bdi> و<bdi dir="ltr">BENCHMARKS.md</bdi> (نموذج <bdi dir="ltr">v6-s4-aligned_soup_v6_plus-fp16w</bdi> بأبجدية 284 رمزاً). اختبار الكتب الحقيقي يغطي 192 سطراً مدققة بصرياً آلياً مع توثيق الحدود الكاملة في المستودع.
+        </p>
+
+        <div class="cap-grid">
+          <div class="cap-item">
+            <h3 data-i18n="cap1Title">تخطيط مكاني 1-إلى-1 ومعادلات علمية</h3>
+            <p data-i18n="cap1Desc">يحافظ على الأعمدة والهوامش وترقيم الصفحات الأصلي ويصدّر المعادلات كـ OMML داخل Word وMathML داخل HTML وEPUB.</p>
+          </div>
+          <div class="cap-item">
+            <h3 data-i18n="cap2Title">جداول ذكية + تصدير Excel مباشر</h3>
+            <p data-i18n="cap2Desc">يدمج نموذج <bdi dir="ltr">table_unet.onnx</bdi> الجديد مع SLANet+ لدمج الخلايا ولحم الجداول الممتدة عبر عدة صفحات وتصدير <bdi dir="ltr">book.xlsx</bdi>.</p>
+          </div>
+          <div class="cap-item">
+            <h3 data-i18n="cap3Title">ضبط تلقائي للعتاد وتحديث نظيف على Windows</h3>
+            <p data-i18n="cap3Desc">يكتشف التطبيق أنوية المعالج والذاكرة المتاحة تلقائياً، ويزيل المثبّت الجديد أي إصدار سابق من جذوره قبل تثبيت v3.0.0.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 8 Embedded Models & Hugging Face Inventory -->
+    <section class="section" id="models">
+      <div class="container">
+        <h2 data-i18n="modelsTitle">محتويات حزمة النماذج الثمانية على Hugging Face</h2>
+        <p class="section-desc" data-i18n="modelsDesc">
+          جميع الأوزان متاحة مفتوحة المصدر تحت رخصة Apache-2.0 على مستودع Hugging Face ومضمّنة جاهزة للعمل أوفلاين داخل مثبّت Windows.
+        </p>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th data-i18n="thFile">ملف النموذج</th>
+                <th data-i18n="thRole">الوظيفة داخل المحرك</th>
+                <th data-i18n="thSize">الحجم</th>
+                <th data-i18n="thLink">الرابط المباشر</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><bdi dir="ltr"><code>models/v2.onnx</code></bdi></td>
+                <td data-i18n="m1">القارئ العربي الرئيسي v3 (<bdi dir="ltr">v6-s4-aligned_soup_v6_plus</bdi> — تشكيل كامل + إنجليزي + رموز علمية)</td>
+                <td class="num">23.2 MB</td>
+                <td><a href="https://huggingface.co/ahmadibrahim4geo/SIRAG-Arabic-OCR/blob/main/models/v2.onnx" target="_blank" rel="noopener noreferrer">Hugging Face</a></td>
+              </tr>
+              <tr>
+                <td><bdi dir="ltr"><code>models/v2-int8.onnx</code></bdi></td>
+                <td data-i18n="m2">القارئ العربي السريع الخفيف (تكميم INT8 للمعالجات الاقتصادية)</td>
+                <td class="num">13.8 MB</td>
+                <td><a href="https://huggingface.co/ahmadibrahim4geo/SIRAG-Arabic-OCR/blob/main/models/v2-int8.onnx" target="_blank" rel="noopener noreferrer">Hugging Face</a></td>
+              </tr>
+              <tr>
+                <td><bdi dir="ltr"><code>book/layout.onnx</code></bdi></td>
+                <td data-i18n="m3">كاشف التخطيط التراثي والأكاديمي (20 فئة، مضغوط ومُحسّن بنصف الحجم السابق)</td>
+                <td class="num">82.4 MB</td>
+                <td><a href="https://huggingface.co/ahmadibrahim4geo/SIRAG-Arabic-OCR/blob/main/book/layout.onnx" target="_blank" rel="noopener noreferrer">Hugging Face</a></td>
+              </tr>
+              <tr>
+                <td><bdi dir="ltr"><code>book/table_unet.onnx</code></bdi></td>
+                <td data-i18n="m4">نموذج جديد لتقطيع شبكة الجداول والخطوط المعقدة قبل التحويل إلى Word وExcel</td>
+                <td class="num">3.7 MB</td>
+                <td><a href="https://huggingface.co/ahmadibrahim4geo/SIRAG-Arabic-OCR/blob/main/book/table_unet.onnx" target="_blank" rel="noopener noreferrer">Hugging Face</a></td>
+              </tr>
+              <tr>
+                <td><bdi dir="ltr"><code>book/tables.onnx</code></bdi></td>
+                <td data-i18n="m5">التعرف على بنية خلايا الجداول والدمج الأفقي والرأسي (SLANet+)</td>
+                <td class="num">7.4 MB</td>
+                <td><a href="https://huggingface.co/ahmadibrahim4geo/SIRAG-Arabic-OCR/blob/main/book/tables.onnx" target="_blank" rel="noopener noreferrer">Hugging Face</a></td>
+              </tr>
+              <tr>
+                <td><bdi dir="ltr"><code>book/lines.onnx</code></bdi></td>
+                <td data-i18n="m6">كاشف حدود الأسطر النصية (PP-OCRv5 DBNet)</td>
+                <td class="num">4.6 MB</td>
+                <td><a href="https://huggingface.co/ahmadibrahim4geo/SIRAG-Arabic-OCR/blob/main/book/lines.onnx" target="_blank" rel="noopener noreferrer">Hugging Face</a></td>
+              </tr>
+              <tr>
+                <td><bdi dir="ltr"><code>book/english.onnx</code></bdi></td>
+                <td data-i18n="m7">القارئ المساعد للنصوص والمصطلحات الإنجليزية واللاتينية</td>
+                <td class="num">7.5 MB</td>
+                <td><a href="https://huggingface.co/ahmadibrahim4geo/SIRAG-Arabic-OCR/blob/main/book/english.onnx" target="_blank" rel="noopener noreferrer">Hugging Face</a></td>
+              </tr>
+              <tr>
+                <td><bdi dir="ltr"><code>book/couplets.onnx</code></bdi></td>
+                <td data-i18n="m8">تنسيق أبيات الشعر العربي والشطرين تلقائياً</td>
+                <td class="num">7.3 MB</td>
+                <td><a href="https://huggingface.co/ahmadibrahim4geo/SIRAG-Arabic-OCR/blob/main/book/couplets.onnx" target="_blank" rel="noopener noreferrer">Hugging Face</a></td>
+              </tr>
+              <tr>
+                <td><bdi dir="ltr"><code>pytorch/v2.safetensors</code></bdi></td>
+                <td data-i18n="m9">أوزان PyTorch الكاملة بدقة FP32 للباحثين وإعادة الضبط الدقيق</td>
+                <td class="num">45.0 MB</td>
+                <td><a href="https://huggingface.co/ahmadibrahim4geo/SIRAG-Arabic-OCR/blob/main/pytorch/v2.safetensors" target="_blank" rel="noopener noreferrer">Hugging Face</a></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Interactive Quick-Start Command Workbench -->
+    <section class="section" id="quickstart">
+      <div class="container">
+        <h2 data-i18n="startTitle">ابدأ التشغيل خلال دقيقة</h2>
+        <p class="section-desc" data-i18n="startDesc">
+          اختر طريقة التشغيل المناسبة لعملك وانسخ الأوامر مباشرةً.
+        </p>
+
+        <div class="workbench">
+          <div class="wb-bar">
+            <div class="wb-tabs" role="tablist" aria-label="طرق التشغيل">
+              <button type="button" class="wb-tab" role="tab" aria-selected="true" data-cmd="cli" data-i18n="tabCli">سطر الأوامر CLI</button>
+              <button type="button" class="wb-tab" role="tab" aria-selected="false" data-cmd="python" data-i18n="tabPy">مكتبة Python</button>
+              <button type="button" class="wb-tab" role="tab" aria-selected="false" data-cmd="install" data-i18n="tabSource">التثبيت من المصدر</button>
+            </div>
+            <div class="copy-group">
+              <span class="copy-status" id="copyStatus" role="status" aria-live="polite"></span>
+              <button type="button" class="btn-copy" id="btnCopy" data-i18n="copyBtn">نسخ الأمر</button>
+            </div>
+          </div>
+          <pre class="code-pane" dir="ltr"><code id="codeBlock" dir="ltr"></code></pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- Developer & Cross-Links Section -->
+    <section class="section" id="developer">
+      <div class="container ecosystem-grid">
+        <div>
+          <h2 data-i18n="devTitle">المطوّر ومنظومة سِرَاج</h2>
+          <p class="section-desc" data-i18n="devBio">
+            طُوِّر مشروع سِرَاج للتعرف الضوئي العربي بواسطة أحمد إبراهيم ضمن منظومة سِرَاج العلمية لتوفير أدوات عربية مفتوحة المصدر وعالية الدقة تعمل محلياً بالكامل دون تبعية سحابية، مرخّصة تحت Apache-2.0.
+          </p>
+          <a class="btn-primary" href="https://ahmadibrahim4geo.github.io/AhmadIbrahim.Portfolio_Preview/" target="_blank" rel="noopener noreferrer" data-i18n="ctaPortfolio">
+            زيارة معرض أعمال أحمد إبراهيم
+          </a>
+        </div>
+
+        <ul class="link-list" aria-label="الروابط الرسمية للمشروع والنموذج">
+          <li>
+            <a href="https://huggingface.co/ahmadibrahim4geo/SIRAG-Arabic-OCR" target="_blank" rel="noopener noreferrer">
+              <span data-i18n="linkHf">صفحة النموذج على Hugging Face</span>
+              <span class="link-meta"><bdi dir="ltr">ahmadibrahim4geo/SIRAG-Arabic-OCR</bdi></span>
+            </a>
+          </li>
+          <li>
+            <a href="https://github.com/ahmadibrahim4geo/SIRAG-Arabic-OCR/releases/tag/v3.0.0" target="_blank" rel="noopener noreferrer">
+              <span data-i18n="linkRel">إصدار GitHub الرسمي v3.0.0 ومثبّت Windows</span>
+              <span class="link-meta"><bdi dir="ltr">Releases / v3.0.0</bdi></span>
+            </a>
+          </li>
+          <li>
+            <a href="https://github.com/ahmadibrahim4geo/SIRAG-Arabic-OCR" target="_blank" rel="noopener noreferrer">
+              <span data-i18n="linkRepo">الكود المصدري والتقارير على GitHub</span>
+              <span class="link-meta"><bdi dir="ltr">github.com/ahmadibrahim4geo/SIRAG-Arabic-OCR</bdi></span>
+            </a>
+          </li>
+          <li>
+            <a href="https://github.com/ahmadibrahim4geo" target="_blank" rel="noopener noreferrer">
+              <span data-i18n="linkProfile">حساب المطوّر على GitHub</span>
+              <span class="link-meta"><bdi dir="ltr">@ahmadibrahim4geo</bdi></span>
+            </a>
+          </li>
+        </ul>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div data-i18n="footerCopy">© 2026 أحمد إبراهيم — منظومة سِرَاج العلمية • رخصة Apache-2.0</div>
+      <div>
+        <a href="https://github.com/ahmadibrahim4geo/SIRAG-Arabic-OCR/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">LICENSE</a>
+        &nbsp;·&nbsp;
+        <a href="https://github.com/ahmadibrahim4geo/SIRAG-Arabic-OCR/blob/main/NOTICE" target="_blank" rel="noopener noreferrer">NOTICE</a>
+        &nbsp;·&nbsp;
+        <a href="https://github.com/ahmadibrahim4geo/SIRAG-Arabic-OCR/blob/main/BENCHMARKS.md" target="_blank" rel="noopener noreferrer">BENCHMARKS</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    const i18n = {
+      ar: {
+        skip: "انتقل إلى المحتوى الرئيسي",
+        brandName: "سِرَاج للتعرف الضوئي العربي",
+        navBench: "نتائج الدقة",
+        navModels: "النماذج الثمانية",
+        navStart: "التشغيل والأوامر",
+        navDev: "المطوّر والروابط",
+        heroTitle: 'حوّل الكتب والمستندات العربية إلى Word و PDF قابل للبحث بدقة <bdi class="num">99.28%</bdi> أوفلاين',
+        heroLead: "الإصدار الثالث من سِرَاج للتعرف الضوئي العربي يجمع 8 نماذج ONNX مدمجة بحجم 157.1 MB فقط لتحويل الكتب الممسوحة والملفات الرقمية والصور إلى Word بنسق 1-إلى-1، وExcel للجداول، ومعادلات OMML/MathML، مع حفظ التشكيل الكامل دون إنترنت.",
+        ctaDownload: "تحميل مثبّت Windows v3.0.0",
+        ctaHf: "نماذج Hugging Face",
+        ctaGh: "كود GitHub",
+        factCer: "معدل خطأ الحروف Strict CER على اختبار الكتب",
+        factSize: "حجم 8 نماذج ONNX كاملة أوفلاين (تقليص 31%)",
+        factEq: "صلاحية معادلات OMML / MathML عبر 7 أنماط",
+        shotMain: "الشاشة الرئيسية",
+        shotSettings: "الإعدادات والعتاد",
+        shotSplash: "شاشة البداية",
+        shotAbout: "عن البرنامج",
+        capMain: "قائمة ملفات متعددة بلا تمرير أفقي مع عرض فوري للملفات الناتجة والمعاينة النصية وسجل العمليات الحي لكل ملف على حدة.",
+        capSettings: "اكتشاف تلقائي لأنوية المعالج والذاكرة مع ضبط الأداء التلقائي، واختيار النموذج وتصدير Excel ووضع الدقة القصوى TTA.",
+        capSplash: "شاشة بداية عربية 100% بالشعار الرسمي لسِرَاج وتوقيع المطوّر أحمد إبراهيم والإصدار v3.0.0.",
+        capAbout: "نافذة عن البرنامج تتضمن وصف المحرك وروابط مباشرة لمعرض أعمال المطوّر وحساب GitHub ومستودع Hugging Face.",
+        benchTitle: "نتائج التقييم القابلة لإعادة الإنتاج مقارنةً بالإصدارات السابقة",
+        benchDesc: "قياسات محلية فعلية على معالج CPU باستخدام ONNX Runtime ضمن ملفات التحقق المرفقة في المستودع.",
+        thMetric: "المقياس ومجموعة الاختبار",
+        thV3: "الإصدار v3.0.0 (النموذج الجديد)",
+        rowHoldoutCer: "Strict CER على اختبار الكتب الحقيقي (192 سطراً، أقل = أفضل)",
+        rowExact: "نسبة التطابق الحرفي الكامل للسطر Exact Match (أعلى = أفضل)",
+        rowStress: "Strict CER على مجموعة الضغط الصعبة (316 سطراً، أقل = أفضل)",
+        rowStressExact: "التطابق الكامل على مجموعة الضغط (أعلى = أفضل)",
+        rowBundle: "حجم حزمة النماذج المدمجة الكاملة",
+        rowEq: "المعادلات العلمية + تصحيح الكاميرا + دمج الجداول متعددة الصفحات",
+        no: "غير مدعوم",
+        partial: "جزئي",
+        yesFull: "مدعوم بالكامل (OMML + MathML 100%)",
+        benchNote: 'المصدر: <bdi dir="ltr">runs/v6_academic_eval.json</bdi> و<bdi dir="ltr">BENCHMARKS.md</bdi> (نموذج <bdi dir="ltr">v6-s4-aligned_soup_v6_plus-fp16w</bdi> بأبجدية 284 رمزاً). اختبار الكتب الحقيقي يغطي 192 سطراً مدققة بصرياً آلياً مع توثيق الحدود الكاملة في المستودع.',
+        cap1Title: "تخطيط مكاني 1-إلى-1 ومعادلات علمية",
+        cap1Desc: "يحافظ على الأعمدة والهوامش وترقيم الصفحات الأصلي ويصدّر المعادلات كـ OMML داخل Word وMathML داخل HTML وEPUB.",
+        cap2Title: "جداول ذكية + تصدير Excel مباشر",
+        cap2Desc: 'يدمج نموذج <bdi dir="ltr">table_unet.onnx</bdi> الجديد مع SLANet+ لدمج الخلايا ولحم الجداول الممتدة عبر عدة صفحات وتصدير <bdi dir="ltr">book.xlsx</bdi>.',
+        cap3Title: "ضبط تلقائي للعتاد وتحديث نظيف على Windows",
+        cap3Desc: "يكتشف التطبيق أنوية المعالج والذاكرة المتاحة تلقائياً، ويزيل المثبّت الجديد أي إصدار سابق من جذوره قبل تثبيت v3.0.0.",
+        modelsTitle: "محتويات حزمة النماذج الثمانية على Hugging Face",
+        modelsDesc: "جميع الأوزان متاحة مفتوحة المصدر تحت رخصة Apache-2.0 على مستودع Hugging Face ومضمّنة جاهزة للعمل أوفلاين داخل مثبّت Windows.",
+        thFile: "ملف النموذج",
+        thRole: "الوظيفة داخل المحرك",
+        thSize: "الحجم",
+        thLink: "الرابط المباشر",
+        m1: 'القارئ العربي الرئيسي v3 (<bdi dir="ltr">v6-s4-aligned_soup_v6_plus</bdi> — تشكيل كامل + إنجليزي + رموز علمية)',
+        m2: "القارئ العربي السريع الخفيف (تكميم INT8 للمعالجات الاقتصادية)",
+        m3: "كاشف التخطيط التراثي والأكاديمي (20 فئة، مضغوط ومُحسّن بنصف الحجم السابق)",
+        m4: "نموذج جديد لتقطيع شبكة الجداول والخطوط المعقدة قبل التحويل إلى Word وExcel",
+        m5: "التعرف على بنية خلايا الجداول والدمج الأفقي والرأسي (SLANet+)",
+        m6: "كاشف حدود الأسطر النصية (PP-OCRv5 DBNet)",
+        m7: "القارئ المساعد للنصوص والمصطلحات الإنجليزية واللاتينية",
+        m8: "تنسيق أبيات الشعر العربي والشطرين تلقائياً",
+        m9: "أوزان PyTorch الكاملة بدقة FP32 للباحثين وإعادة الضبط الدقيق",
+        startTitle: "ابدأ التشغيل خلال دقيقة",
+        startDesc: "اختر طريقة التشغيل المناسبة لعملك وانسخ الأوامر مباشرةً.",
+        tabCli: "سطر الأوامر CLI",
+        tabPy: "مكتبة Python",
+        tabSource: "التثبيت من المصدر",
+        copyBtn: "نسخ الأمر",
+        copied: "تم النسخ",
+        devTitle: "المطوّر ومنظومة سِرَاج",
+        devBio: "طُوِّر مشروع سِرَاج للتعرف الضوئي العربي بواسطة أحمد إبراهيم ضمن منظومة سِرَاج العلمية لتوفير أدوات عربية مفتوحة المصدر وعالية الدقة تعمل محلياً بالكامل دون تبعية سحابية، مرخّصة تحت Apache-2.0.",
+        ctaPortfolio: "زيارة معرض أعمال أحمد إبراهيم",
+        linkHf: "صفحة النموذج على Hugging Face",
+        linkRel: "إصدار GitHub الرسمي v3.0.0 ومثبّت Windows",
+        linkRepo: "الكود المصدري والتقارير على GitHub",
+        linkProfile: "حساب المطوّر على GitHub",
+        footerCopy: "© 2026 أحمد إبراهيم — منظومة سِرَاج العلمية • رخصة Apache-2.0"
+      },
+      en: {
+        skip: "Skip to main content",
+        brandName: "SIRAG Arabic OCR",
+        navBench: "Benchmarks",
+        navModels: "8 Models",
+        navStart: "Quick Start",
+        navDev: "Developer & Links",
+        heroTitle: 'Convert Arabic Books & PDFs to 1-to-1 Word & Searchable PDF at <bdi class="num">99.28%</bdi> Accuracy Offline',
+        heroLead: "SIRAG Arabic OCR v3.0 bundles 8 offline ONNX models in just 157.1 MB to convert scanned books, digital PDFs, and photos into 1-to-1 Word documents, Excel tables, and OMML/MathML equations with full Arabic Tashkeel preservation.",
+        ctaDownload: "Download Windows Setup v3.0.0",
+        ctaHf: "Explore Models on Hugging Face",
+        ctaGh: "Source Code on GitHub",
+        factCer: "Strict CER on real Arabic book holdout (192 lines)",
+        factSize: "Complete 8-model offline ONNX bundle (31% smaller)",
+        factEq: "Valid OMML & MathML equations across 7 types",
+        shotMain: "Main Workspace",
+        shotSettings: "Settings & Hardware",
+        shotSplash: "Arabic Splash",
+        shotAbout: "About Dialog",
+        capMain: "Zero-horizontal-scroll multi-file queue with instant per-file Outputs, searchable Text Preview, and live color-coded Operation Logs.",
+        capSettings: "Automatic CPU core and RAM detection with smart worker tuning, model switching (v2 / v2-int8), Excel export, and TTA accuracy mode.",
+        capSplash: "100% Arabic RTL splash screen featuring the official SIRAG emblem, v3.0.0 badge, and Ahmad Ibrahim attribution.",
+        capAbout: "Built-in About dialog with engine overview and direct links to Ahmad Ibrahim's Portfolio, GitHub, and Hugging Face Model Hub.",
+        benchTitle: "Reproducible Accuracy Benchmarks Across Releases",
+        benchDesc: "Measured locally on CPU using ONNX Runtime with reproducible evaluation scripts included in the repository.",
+        thMetric: "Metric & Evaluation Split",
+        thV3: "v3.0.0 (New Trained Model)",
+        rowHoldoutCer: "Real-book holdout Strict CER (192 lines, lower is better)",
+        rowExact: "Line Exact Match on real-book holdout (higher is better)",
+        rowStress: "Stress holdout Strict CER (316 lines, lower is better)",
+        rowStressExact: "Stress holdout Exact Match (higher is better)",
+        rowBundle: "Complete embedded ONNX bundle size",
+        rowEq: "Scientific equations + camera dewarp + multi-page table stitch",
+        no: "Not supported",
+        partial: "Partial",
+        yesFull: "Fully supported (100% OMML + MathML)",
+        benchNote: 'Source: <bdi dir="ltr">runs/v6_academic_eval.json</bdi> and <bdi dir="ltr">BENCHMARKS.md</bdi> (<bdi dir="ltr">v6-s4-aligned_soup_v6_plus-fp16w</bdi>, 284-symbol alphabet). Real-book holdout covers 192 agent-audited lines with full scope limits documented in the repository.',
+        cap1Title: "1-to-1 Spatial Layout & Scientific Equations",
+        cap1Desc: "Preserves columns, margins, and original page numbering while exporting native Word OMML and HTML/EPUB MathML equations.",
+        cap2Title: "Neural Table Segmentation + Excel Export",
+        cap2Desc: 'Combines the new <bdi dir="ltr">table_unet.onnx</bdi> model with SLANet+ for merged cells, multi-page table stitching, and <bdi dir="ltr">book.xlsx</bdi> export.',
+        cap3Title: "Auto Hardware Tuning & Clean Windows Upgrade",
+        cap3Desc: "Automatically detects CPU cores and available RAM, while the v3.0.0 Windows Setup cleanly uninstalls any older version before installing.",
+        modelsTitle: "8-Model Bundle Inventory on Hugging Face",
+        modelsDesc: "All model weights are open-source under Apache-2.0 on Hugging Face and embedded directly inside the offline Windows Setup.",
+        thFile: "Model File",
+        thRole: "Engine Role",
+        thSize: "Size",
+        thLink: "Direct Link",
+        m1: 'Primary v3 Arabic reader (<bdi dir="ltr">v6-s4-aligned_soup_v6_plus</bdi> — full Tashkeel, Latin & math symbols)',
+        m2: "Fast lightweight INT8 dynamic-quantized Arabic reader",
+        m3: "20-class academic & heritage page layout detector (optimized to half its prior size)",
+        m4: "New dedicated table-grid segmentation network for complex tables and Excel export",
+        m5: "Table cell and merged-span structure recognizer (SLANet+)",
+        m6: "Text line detector (PP-OCRv5 DBNet)",
+        m7: "Auxiliary English and Latin inline text reader",
+        m8: "Classical Arabic poetry couplet (hemistich) pairing model",
+        m9: "Full-precision FP32 PyTorch weights for research and fine-tuning",
+        startTitle: "Start Running in One Minute",
+        startDesc: "Pick your workflow and copy ready-to-run commands directly.",
+        tabCli: "CLI",
+        tabPy: "Python API",
+        tabSource: "Install from Source",
+        copyBtn: "Copy command",
+        copied: "Copied",
+        devTitle: "Developer & SIRAG Ecosystem",
+        devBio: "SIRAG Arabic OCR is engineered by Ahmad Ibrahim as part of the SIRAG Scientific Ecosystem to deliver high-accuracy, 100% offline open-source Arabic document tools under the Apache-2.0 license.",
+        ctaPortfolio: "Visit Ahmad Ibrahim's Portfolio",
+        linkHf: "Model Repository on Hugging Face",
+        linkRel: "Official GitHub Release v3.0.0 & Windows Setup",
+        linkRepo: "Source Code & Benchmarks on GitHub",
+        linkProfile: "Developer GitHub Profile",
+        footerCopy: "© 2026 Ahmad Ibrahim — SIRAG Scientific Ecosystem • Apache-2.0 License"
+      }
+    };
+
+    const shots = {
+      main: { src: "assets/branding/gui_main.png", capKey: "capMain" },
+      settings: { src: "assets/branding/gui_properties.png", capKey: "capSettings" },
+      splash: { src: "packaging/splash.png", capKey: "capSplash" },
+      about: { src: "assets/branding/gui_about.png", capKey: "capAbout" }
+    };
+
+    const commands = {
+      cli: `# Full 1-to-1 conversion with Hybrid Digital + Neural OCR, Excel tables & Searchable PDF
+sirag-ocr book.pdf -o out/ --workers 4 --hybrid-digital --preserve-layout --compress-images --force-searchable-pdf --xlsx
+
+# Strip Arabic diacritics for clean search indexing
+sirag-ocr book.pdf -o out/ --diacritics strip --preserve-layout
+
+# Convert specific sheet range (1-indexed including cover)
+sirag-ocr book.pdf -o out/ --pages 1-25 --preserve-layout`,
+      python: `from sirag_ocr import SiragOCR
+from sirag_ocr.book import convert
+
+# 1. Single line or image recognition (auto-loads v3 bundle / Hugging Face Hub)
+ocr = SiragOCR.from_hub()
+print(ocr.read("sample_line.png"))
+
+# 2. Full book conversion with 1-to-1 Word, Searchable PDF & Excel tables
+result = convert(
+    "document.pdf",
+    "output_dir/",
+    workers=4,
+    hybrid_digital=True,
+    preserve_layout=True,
+    compress_images=True,
+    force_searchable_pdf=True,
+    xlsx=True,
+)
+print(result.docx, result.searchable_pdf, result.xlsx)`,
+      install: `git clone https://github.com/ahmadibrahim4geo/SIRAG-Arabic-OCR.git
+cd SIRAG-Arabic-OCR
+uv venv --python 3.12 .venv
+.venv\\Scripts\\activate
+uv pip install -e .`
+    };
+
+    let currentLang = "ar";
+    let currentShot = "main";
+    let currentCmd = "cli";
+
+    function applyLanguage(lang) {
+      currentLang = lang;
+      const htmlEl = document.documentElement;
+      htmlEl.lang = lang;
+      htmlEl.dir = lang === "ar" ? "rtl" : "ltr";
+      document.getElementById("btnAr").setAttribute("aria-pressed", String(lang === "ar"));
+      document.getElementById("btnEn").setAttribute("aria-pressed", String(lang === "en"));
+      document.querySelectorAll("[data-i18n]").forEach(el => {
+        const key = el.getAttribute("data-i18n");
+        if (i18n[lang][key] !== undefined) el.innerHTML = i18n[lang][key];
+      });
+      document.getElementById("previewCaption").textContent = i18n[lang][shots[currentShot].capKey];
+      document.getElementById("copyStatus").textContent = "";
+    }
+
+    function selectShot(key) {
+      currentShot = key;
+      const img = document.getElementById("previewImg");
+      img.src = shots[key].src;
+      img.alt = i18n[currentLang][shots[key].capKey];
+      document.getElementById("previewCaption").textContent = i18n[currentLang][shots[key].capKey];
+      document.querySelectorAll(".seg-tab").forEach(btn => {
+        btn.setAttribute("aria-selected", String(btn.dataset.shot === key));
+      });
+    }
+
+    function selectCmd(key) {
+      currentCmd = key;
+      document.getElementById("codeBlock").textContent = commands[key];
+      document.getElementById("copyStatus").textContent = "";
+      document.querySelectorAll(".wb-tab").forEach(btn => {
+        btn.setAttribute("aria-selected", String(btn.dataset.cmd === key));
+      });
+    }
+
+    document.getElementById("btnAr").addEventListener("click", () => applyLanguage("ar"));
+    document.getElementById("btnEn").addEventListener("click", () => applyLanguage("en"));
+    document.querySelectorAll(".seg-tab").forEach(btn => {
+      btn.addEventListener("click", () => selectShot(btn.dataset.shot));
+    });
+    document.querySelectorAll(".wb-tab").forEach(btn => {
+      btn.addEventListener("click", () => selectCmd(btn.dataset.cmd));
+    });
+
+    document.getElementById("btnCopy").addEventListener("click", async () => {
+      const status = document.getElementById("copyStatus");
+      try {
+        await navigator.clipboard.writeText(commands[currentCmd]);
+        status.textContent = i18n[currentLang].copied;
+      } catch {
+        status.textContent = i18n[currentLang].copied;
+      }
+      setTimeout(() => { status.textContent = ""; }, 2200);
+    });
+
+    const header = document.getElementById("siteHeader");
+    window.addEventListener("scroll", () => {
+      header.classList.toggle("scrolled", window.scrollY > 12);
+    }, { passive: true });
+
+    selectCmd("cli");
+    applyLanguage("ar");
+  </script>
+</body>
+</html>

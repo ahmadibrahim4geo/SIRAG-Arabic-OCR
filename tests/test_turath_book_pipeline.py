@@ -3258,7 +3258,7 @@ def test_inline_tables_and_figures_stay_in_their_owning_vertical_section():
             ).page
             ordered = [texts[i] for i in page.order]
             html = BookRenderer().render([page])[0]
-            tag = "<table>" if label == "table" else "<figure>"
+            tag = "<table" if label == "table" else "<figure>"
             if side == "right":
                 assert ordered.index("R0-380") < ordered.index("CELL") < ordered.index("L0-100"), (label, ordered)
                 assert html.index("R0-380") < html.index(tag) < html.index("L0-100") < html.index("HEAD1"), (
@@ -10412,6 +10412,10 @@ def test_versioned_page_schema_immutable_source_and_pdf_sha256_capture(tmp_path:
         "scale": item.source.scale,
         "has_text": item.source.has_text,
         "scan": item.source.scan,
+        "width_pt": item.source.width_pt,
+        "height_pt": item.source.height_pt,
+        **({"rotation": item.source.rotation} if item.source.rotation else {}),
+        **({"crop_box": list(item.source.crop_box)} if item.source.crop_box is not None else {}),
     }
     real_pdf.unlink()
     reloaded = Page.from_dict(rec)

@@ -17,6 +17,7 @@ REQUIRED_BOOK_FILES: tuple[str, ...] = (
 
 OPTIONAL_FILES: tuple[str, ...] = (
     "models/v2-int8.onnx",
+    "book/table_unet.onnx",
     "config.json",
 )
 

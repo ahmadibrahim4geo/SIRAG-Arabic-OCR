@@ -272,6 +272,61 @@ def detect_page_columns(page: Page) -> int:
     return 2
 
 
+IMAGE_MIME_BY_EXT: dict[str, str] = {
+    "png": "image/png",
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "gif": "image/gif",
+    "bmp": "image/bmp",
+    "tif": "image/tiff",
+    "tiff": "image/tiff",
+    "webp": "image/webp",
+}
+_EXT_BY_FORMAT = {
+    "PNG": "png",
+    "JPEG": "jpg",
+    "JPG": "jpg",
+    "GIF": "gif",
+    "BMP": "bmp",
+    "TIFF": "tiff",
+    "WEBP": "webp",
+}
+
+
+def detect_image_format(raw_bytes: bytes, name: str = "") -> tuple[str, str]:
+    """Return ``(extension_without_dot, mime)`` for raw image bytes (magic, then PIL, then suffix).
+
+    Used when assets are preserved byte-for-byte (``compress_images=False``) so a preserved
+    JPEG is written as ``.jpg`` with ``image/jpeg`` instead of being mislabelled as PNG.
+    """
+    data = bytes(raw_bytes)
+    if data.startswith(b"\xff\xd8\xff"):
+        return "jpg", "image/jpeg"
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png", "image/png"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return "gif", "image/gif"
+    if data.startswith(b"BM"):
+        return "bmp", "image/bmp"
+    if data[:4] in (b"II*\x00", b"MM\x00*"):
+        return "tiff", "image/tiff"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp", "image/webp"
+    try:
+        with Image.open(io.BytesIO(data)) as im:
+            fmt = (im.format or "").upper()
+        if fmt in _EXT_BY_FORMAT:
+            ext = _EXT_BY_FORMAT[fmt]
+            return ext, IMAGE_MIME_BY_EXT[ext]
+    except Exception:
+        pass
+    suffix = Path(name).suffix.lower().lstrip(".")
+    if suffix in IMAGE_MIME_BY_EXT:
+        ext = "jpg" if suffix == "jpeg" else suffix
+        return ext, IMAGE_MIME_BY_EXT[suffix]
+    return "png", "image/png"
+
+
 def optimize_image_bytes(
     raw_bytes: bytes,
     *,
@@ -280,7 +335,9 @@ def optimize_image_bytes(
 ) -> tuple[bytes, str, tuple[int, int]]:
     """Compress photographic PNGs to JPEG (when significantly smaller) for lean DOCX/EPUB files.
 
-    Returns ``(image_bytes, extension_without_dot, (width, height))``.
+    Returns ``(image_bytes, extension_without_dot, (width, height))``.  When the original bytes
+    are kept unchanged (``compress_images`` optimization would not help), the reported extension
+    is the real source format (e.g. ``jpg`` for a JPEG, not always ``png``).
     """
     with Image.open(io.BytesIO(raw_bytes)) as im:
         im.load()
@@ -304,4 +361,5 @@ def optimize_image_bytes(
             buf = io.BytesIO()
             work.save(buf, format="PNG", optimize=True)
             return buf.getvalue(), "png", work.size
-        return raw_bytes, "png", orig_size
+        ext, _mime = detect_image_format(raw_bytes)
+        return raw_bytes, ext, orig_size

@@ -1,12 +1,12 @@
-# Build script for SIRAG Arabic OCR v2.0.0 Installable Windows Setup (PyInstaller --onedir + Inno Setup 6)
+# Build script for SIRAG Arabic OCR v3.0.0 Installable Windows Setup (PyInstaller --onedir + Inno Setup 6)
 param(
     [switch]$SignLocal
 )
 
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
+$Version = (Get-Content (Join-Path $Root "VERSION") -Raw).Trim()
 $Py = Join-Path $Root ".venv-build\Scripts\python.exe"
-$PyInstaller = Join-Path $Root ".venv-build\Scripts\pyinstaller.exe"
 
 if (-not (Test-Path $Py)) {
     Write-Host "Creating Python 3.12 build environment..." -ForegroundColor Cyan
@@ -28,10 +28,10 @@ function Find-ISCC {
     throw "Inno Setup 6 (ISCC.exe) not found. Install via: winget install --id JRSoftware.InnoSetup --scope user"
 }
 
-Write-Host "1/4 Generating SIRAG Arabic OCR icon, splash screen, and Inno Setup wizard banners..." -ForegroundColor Cyan
+Write-Host "1/4 Generating SIRAG Arabic OCR v$Version icon, Arabic splash screen, and Inno Setup wizard banners..." -ForegroundColor Cyan
 & $Py (Join-Path $Root "packaging\generate_assets.py")
 
-Write-Host "2/4 Building SIRAG Arabic OCR v2.0.0 application bundle (--onedir, all 7 ONNX models embedded)..." -ForegroundColor Cyan
+Write-Host "2/4 Building SIRAG Arabic OCR v$Version application bundle (--onedir, all 8 ONNX models embedded)..." -ForegroundColor Cyan
 & $Py -m PyInstaller --noconfirm --clean `
     --distpath (Join-Path $Root "dist") `
     --workpath (Join-Path $Root ".pyinstaller_work") `
@@ -51,11 +51,11 @@ if ($SignLocal) {
     Set-AuthenticodeSignature -FilePath $AppExe -Certificate $cert -HashAlgorithm SHA256 | Out-Null
 }
 
-Write-Host "3/4 Compiling installable & uninstallable Windows Setup via Inno Setup 6..." -ForegroundColor Cyan
+Write-Host "3/4 Compiling installable & auto-upgrading Windows Setup via Inno Setup 6..." -ForegroundColor Cyan
 $ISCC = Find-ISCC
 & $ISCC (Join-Path $Root "packaging\sirag_ocr_installer.iss")
 
-$SetupExe = Join-Path $Root "SIRAG_Arabic_OCR_Installer\SIRAG-Arabic-OCR-Setup-2.0.0.exe"
+$SetupExe = Join-Path $Root "SIRAG_Arabic_OCR_Installer\SIRAG-Arabic-OCR-Setup-$Version.exe"
 if (-not (Test-Path $SetupExe)) {
     throw "Inno Setup compilation failed: $SetupExe not found."
 }
@@ -68,8 +68,13 @@ if ($SignLocal) {
     }
 }
 
+$Hash = (Get-FileHash $SetupExe -Algorithm SHA256).Hash.ToLowerInvariant()
+$ShaFile = Join-Path $Root "SIRAG_Arabic_OCR_Installer\SHA256SUMS.txt"
+"$Hash  $(Split-Path -Leaf $SetupExe)" | Set-Content -Path $ShaFile -Encoding ascii
+
 Write-Host "4/4 Cleaning temporary PyInstaller work files..." -ForegroundColor Cyan
 Remove-Item -Recurse -Force (Join-Path $Root ".pyinstaller_work") -ErrorAction SilentlyContinue
 
 Write-Host "DONE! Installable Windows Setup ready at: $SetupExe" -ForegroundColor Green
+Write-Host "SHA256: $Hash" -ForegroundColor Green
 Get-Item $SetupExe | Select-Object FullName, @{N='SizeMB';E={[math]::Round($_.Length/1MB,2)}}, LastWriteTime

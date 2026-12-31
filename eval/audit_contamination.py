@@ -1054,6 +1054,458 @@ def render_contamination_markdown(audit: dict[str, Any], recitation: dict[str, A
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------------------
+# V4 local pack contamination extension (P01 / A13)
+# ---------------------------------------------------------------------------
+# Complements ``train/v4_audit_data.py`` (which already reports exact/stripped label,
+# 5-word-gram and sampled image overlap) with:
+#   * full (non-sampled) exact-byte SHA-256 and 64-bit dHash perceptual matching of
+#     every train/val image against every holdout image;
+#   * character-level Levenshtein near-match (>= 0.90 ratio) of labels WITH and
+#     WITHOUT diacritics (blocked by normalized length so it stays tractable);
+#   * short shared quote/sequence sensitivity screen (3-word sequences, explicitly
+#     NOT leak proof on its own);
+#   * cross-source label-copy matrix between training splits.
+# Limitations: holdouts here are the small local AI-audited/synthetic sets; no
+# external locked benchmark images are available locally for image-hash screening.
+
+V4_DEFAULT_HOLDOUTS: dict[str, str] = {
+    "holdout_dev": "data/v2_holdout_audited/dev",
+    "holdout_test": "data/v2_holdout_audited/test",
+    "stress_holdout": "data/v3_holdout_stress",
+}
+
+
+def _v4_read_rows(folder: Path) -> list[tuple[str, str]]:
+    tsv = folder / "labels.tsv"
+    rows: list[tuple[str, str]] = []
+    for ln in tsv.read_text(encoding="utf-8").splitlines():
+        if "\t" not in ln:
+            continue
+        parts = ln.split("\t")
+        rows.append((parts[0], parts[1]))
+    return rows
+
+
+def _v4_dhash64(im: Any) -> int:
+    import numpy as np
+    from PIL import Image
+
+    small = np.asarray(im.convert("L").resize((9, 8), Image.Resampling.LANCZOS), dtype=np.int16)
+    bits = (small[:, 1:] > small[:, :-1]).reshape(-1)
+    val = 0
+    for b in bits:
+        val = (val << 1) | int(b)
+    return val
+
+
+def _v4_scan_split(folder: Path, *, with_images: bool) -> dict[str, Any]:
+    import hashlib
+
+    import numpy as np
+    from PIL import Image
+
+    from sirag_ocr.alphabet import normalize_label, strip_diacritics
+
+    rows = _v4_read_rows(folder)
+    labels = [t for _, t in rows]
+    norm_diac = [" ".join(normalize_label(t).split()) for t in labels]
+    stripped = [" ".join(strip_diacritics(normalize_label(t)).split()) for t in labels]
+    base_words = [tuple(base_text(t).lower().split()) for t in stripped]
+    data: dict[str, Any] = {
+        "folder": folder.as_posix(),
+        "rows": len(rows),
+        "names": [n for n, _ in rows],
+        "diac_labels": norm_diac,
+        "stripped_labels": stripped,
+        "base_words": base_words,
+        "exact_hashes": [],
+        "dhashes": np.zeros(0, dtype=np.uint64),
+        "image_names": [],
+        "missing_images": 0,
+        "broken_images": 0,
+    }
+    if not with_images:
+        return data
+    hashes: list[str] = []
+    dhashes: list[int] = []
+    names: list[str] = []
+    for name, _text in rows:
+        p = folder / name
+        if not p.is_file():
+            data["missing_images"] += 1
+            continue
+        try:
+            raw = p.read_bytes()
+            hashes.append(hashlib.sha256(raw).hexdigest())
+            with Image.open(p) as im:
+                dhashes.append(_v4_dhash64(im))
+            names.append(name)
+        except Exception:  # noqa: BLE001
+            data["broken_images"] += 1
+    data["exact_hashes"] = hashes
+    data["dhashes"] = np.array(dhashes, dtype=np.uint64)
+    data["image_names"] = names
+    return data
+
+
+def _v4_popcount_matrix(xor_matrix: "Any") -> "Any":
+    import numpy as np
+
+    table = np.array([bin(i).count("1") for i in range(256)], dtype=np.uint8)
+    raw = xor_matrix.view(np.uint8).reshape(xor_matrix.shape + (8,))
+    return table[raw].sum(axis=-1)
+
+
+def _v4_dhash_pairs(
+    train: dict[str, Any],
+    holdout: dict[str, Any],
+    *,
+    split_name: str,
+    holdout_name: str,
+    threshold: int = 4,
+    max_samples: int = 10,
+    chunk: int = 64,
+) -> dict[str, Any]:
+    import numpy as np
+
+    t_dh = train["dhashes"]
+    h_dh = holdout["dhashes"]
+    t_names = train["image_names"]
+    h_names = holdout["image_names"]
+    pairs = 0
+    samples: list[dict[str, Any]] = []
+    if len(t_dh) and len(h_dh):
+        for start in range(0, len(h_dh), chunk):
+            h_chunk = h_dh[start : start + chunk]
+            xor = np.bitwise_xor(t_dh[:, None], h_chunk[None, :])
+            dist = _v4_popcount_matrix(xor)
+            ti, hj = np.where(dist <= threshold)
+            pairs += int(len(ti))
+            if len(samples) < max_samples:
+                order = np.argsort(dist[ti, hj])[: max_samples - len(samples)]
+                for k in order:
+                    a, b = int(ti[k]), int(hj[k])
+                    samples.append(
+                        {
+                            "train_split": split_name,
+                            "train_image": t_names[a],
+                            "holdout": holdout_name,
+                            "holdout_image": h_names[start + b],
+                            "hamming_bits": int(dist[a, b]),
+                        }
+                    )
+    return {"pairs_le_threshold": pairs, "threshold_bits": threshold, "samples": samples}
+
+
+def _v4_levenshtein_near(
+    train_items: list[tuple[str, str, str, str]],
+    holdout_items: list[tuple[str, str, str]],
+    *,
+    min_ratio: float = 0.90,
+) -> dict[str, Any]:
+    """Blocked character-level near-text match.
+
+    train_items: (split, name, diacritized_norm, stripped_norm)
+    holdout_items: (holdout, name, stripped_norm)
+    Returns pairs with stripped Levenshtein ratio >= min_ratio; also reports the
+    diacritized ratio for the same pair.  The length bound is mathematically
+    necessary for ratio >= min_ratio, so it cannot drop a true hit.
+    """
+    import bisect
+
+    from Levenshtein import ratio as lev_ratio
+
+    by_len: dict[int, list[tuple[str, str, str, str]]] = {}
+    for item in train_items:
+        by_len.setdefault(len(item[3]), []).append(item)
+    lengths = sorted(by_len)
+    low_factor = min_ratio / (2.0 - min_ratio)
+    high_factor = (2.0 - min_ratio) / min_ratio
+    checked = 0
+    hits = 0
+    hits_095 = 0
+    examples: list[dict[str, Any]] = []
+    by_holdout_split: dict[str, dict[str, int]] = {}
+    for hname, name, h_text in holdout_items:
+        lh = len(h_text)
+        if lh == 0:
+            continue
+        lo = bisect.bisect_left(lengths, int(lh * low_factor) - 1)
+        hi = bisect.bisect_right(lengths, int(lh * high_factor) + 1)
+        pair_counts = by_holdout_split.setdefault(hname, {})
+        for li in range(lo, hi):
+            for split, tname, t_diac, t_text in by_len[lengths[li]]:
+                checked += 1
+                r = lev_ratio(h_text, t_text)
+                if r >= min_ratio:
+                    hits += 1
+                    pair_counts[split] = pair_counts.get(split, 0) + 1
+                    if r >= 0.95:
+                        hits_095 += 1
+                    if len(examples) < 15:
+                        examples.append(
+                            {
+                                "train_split": split,
+                                "train_name": tname,
+                                "holdout": hname,
+                                "holdout_name": name,
+                                "stripped_ratio": round(float(r), 4),
+                                "diacritized_ratio": round(float(lev_ratio(t_diac, t_text)), 4),
+                                "train_text": t_text[:160],
+                                "holdout_text": h_text[:160],
+                            }
+                        )
+    return {
+        "candidate_pairs_checked": checked,
+        "pairs_ratio_ge_min": hits,
+        "pairs_ratio_ge_095": hits_095,
+        "min_ratio": min_ratio,
+        "by_holdout_split": by_holdout_split,
+        "examples": examples,
+    }
+
+
+def _v4_render_markdown(audit: dict[str, Any]) -> str:
+    lines = [
+        "# V4 local-pack contamination extension (P01 / A13)",
+        "",
+        f"- Pack: `{audit['pack']}`; generated {audit['generated_at']}",
+        f"- Holdouts: {', '.join(audit['holdouts'])}",
+        "- Scope: full-image SHA-256 + 64-bit dHash (Hamming <= 4) for EVERY image; "
+        "character-level Levenshtein near-text (ratio >= 0.90) on labels with/without diacritics; "
+        "3-word short-sequence sensitivity screen (NOT leak proof alone); cross-source label-copy matrix.",
+        "- **Caveat:** holdouts are the small local AI-audited/synthetic sets; this is not a substitute "
+        "for a closed >=30-document human-reviewed test set.",
+        "",
+        "## Per-split summary",
+        "| Holdout | Split | Rows | Exact image SHA | dHash pairs <=4 | Stripped exact labels | Near labels >=0.90 |",
+        "|---|---|---:|---:|---:|---:|---:|",
+    ]
+    for hname, per in audit["per_holdout"].items():
+        for split, row in per.items():
+            lines.append(
+                f"| {hname} | {split} | {row['rows']} | {row['exact_image_overlap']} | "
+                f"{row['dhash_pairs_le_threshold']} | {row['stripped_exact_label_overlap']} | {row['near_label_pairs_ge_0_90']} |"
+            )
+    lines += [
+        "",
+        "## Short shared 3-word sequences (sensitivity only, not leak proof)",
+        "| Holdout | Holdout lines sharing >=1 3-word sequence | Distinct shared 3-word sequences (sample cap) |",
+        "|---|---:|---:|",
+    ]
+    for hname, row in audit["short_shared_sequences"].items():
+        lines.append(
+            f"| {hname} | {row['holdout_lines_with_shared_3gram']} | {row['shared_3grams_sampled']} |"
+        )
+    lines += [
+        "",
+        "## Near-text Levenshtein hits",
+        f"- Candidate pairs checked: {audit['near_text']['candidate_pairs_checked']}; "
+        f"pairs with stripped ratio >= 0.90: {audit['near_text']['pairs_ratio_ge_min']}; "
+        f">= 0.95: {audit['near_text']['pairs_ratio_ge_095']}.",
+    ]
+    for ex in audit["near_text"]["examples"]:
+        lines.append(
+            f"  - `{ex['train_split']}/{ex['train_name']}` vs `{ex['holdout']}/{ex['holdout_name']}` "
+            f"ratio={ex['stripped_ratio']} (diacritized {ex['diacritized_ratio']}): `{ex['train_text'][:70]}`"
+        )
+    lines += [
+        "",
+        "## Cross-source label copies among training splits (stripped exact)",
+        "| Split A | Split B | Shared stripped labels |",
+        "|---|---|---:|",
+    ]
+    copies = audit["cross_source_copies"]
+    if copies:
+        for row in copies:
+            lines.append(f"| {row['split_a']} | {row['split_b']} | {row['shared_stripped_labels']} |")
+    else:
+        lines.append("| — | — | 0 |")
+    lines += ["", "## dHash near-duplicate samples (all <=4 bits)"]
+    any_samples = False
+    for hname, row in audit["dhash_samples"].items():
+        for s in row:
+            any_samples = True
+            lines.append(
+                f"- {hname}: `{s['train_split']}/{s['train_image']}` ~ `{s['holdout_image']}` ({s['hamming_bits']} bits)"
+            )
+    if not any_samples:
+        lines.append("- none")
+    lines += ["", "## Limitations"]
+    for lim in audit["limitations"]:
+        lines.append(f"- {lim}")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def audit_v4_local_pack(
+    pack: Path,
+    *,
+    holdout_root: Path | None = None,
+    holdouts: dict[str, str] | None = None,
+    dhash_threshold: int = 4,
+    near_ratio: float = 0.90,
+    with_images: bool = True,
+) -> dict[str, Any]:
+    import time
+
+    pack = pack if pack.is_absolute() else REPO_ROOT / pack
+    root = holdout_root or REPO_ROOT
+    holdout_map = holdouts or V4_DEFAULT_HOLDOUTS
+    val_names = {"synth_val", "polish_val"}
+    split_dirs = sorted(p for p in pack.iterdir() if p.is_dir() and (p / "labels.tsv").is_file())
+    scans: dict[str, dict[str, Any]] = {}
+    for folder in split_dirs:
+        print(f"[v4-a13] scanning {folder.name} ...", flush=True)
+        scans[folder.name] = _v4_scan_split(folder, with_images=with_images)
+    holdout_scans: dict[str, dict[str, Any]] = {}
+    for hname, rel in holdout_map.items():
+        folder = root / rel
+        print(f"[v4-a13] scanning holdout {hname} ({rel}) ...", flush=True)
+        holdout_scans[hname] = _v4_scan_split(folder, with_images=with_images)
+
+    train_names = [n for n in scans if n not in val_names]
+    val_names_present = [n for n in scans if n in val_names]
+
+    # full image overlap + dhash near match
+    per_holdout: dict[str, dict[str, Any]] = {}
+    dhash_samples: dict[str, list[dict[str, Any]]] = {}
+    all_scan_names = train_names + val_names_present
+    holdout_sha = {h: set(hs["exact_hashes"]) for h, hs in holdout_scans.items()}
+    for hname, hs in holdout_scans.items():
+        per_holdout[hname] = {}
+        samples: list[dict[str, Any]] = []
+        for split in all_scan_names:
+            st = scans[split]
+            exact_img = len(set(st["exact_hashes"]) & holdout_sha[hname])
+            dres = (
+                _v4_dhash_pairs(
+                    st,
+                    hs,
+                    split_name=split,
+                    holdout_name=hname,
+                    threshold=dhash_threshold,
+                )
+                if with_images
+                else {"pairs_le_threshold": 0, "samples": []}
+            )
+            samples.extend(dres["samples"])
+            t_stripped = st["stripped_labels"]
+            h_stripped = hs["stripped_labels"]
+            h_stripped_set = set(h_stripped)
+            per_holdout[hname][split] = {
+                "rows": st["rows"],
+                "exact_image_overlap": exact_img,
+                "dhash_pairs_le_threshold": dres["pairs_le_threshold"],
+                "stripped_exact_label_overlap": sum(1 for x in t_stripped if x in h_stripped_set and x),
+            }
+        dhash_samples[hname] = samples
+
+    # near-text matching (all split scans incl. val vs holdout; train items separated)
+    train_items = [
+        (split, name, d, s)
+        for split in all_scan_names
+        for name, d, s in zip(
+            scans[split]["names"],
+            scans[split]["diac_labels"],
+            scans[split]["stripped_labels"],
+        )
+    ]
+    holdout_items = [
+        (hname, name, s)
+        for hname, hs in holdout_scans.items()
+        for name, s in zip(hs["names"], hs["stripped_labels"])
+    ]
+    print(f"[v4-a13] Levenshtein near-text screen ({len(holdout_items)} holdout lines x train labels) ...", flush=True)
+    near = _v4_levenshtein_near(train_items, holdout_items, min_ratio=near_ratio)
+    near_counts = near.get("by_holdout_split", {})
+    for hname, per in per_holdout.items():
+        for split, row in per.items():
+            row["near_label_pairs_ge_0_90"] = int(near_counts.get(hname, {}).get(split, 0))
+    near["note"] = (
+        "Per-split near_label_pairs_ge_0_90 counts every pair with stripped Levenshtein ratio >= min_ratio; "
+        "examples lists up to 15 pairs."
+    )
+
+    # short shared 3-word sequence sensitivity screen (pre-5-gram region)
+    short_seq: dict[str, Any] = {}
+    train_3grams: dict[tuple[str, str, str], str] = {}
+    for split in all_scan_names:
+        for words in scans[split]["base_words"]:
+            for i in range(max(0, len(words) - 2)):
+                tri = tuple(words[i : i + 3])
+                train_3grams.setdefault(tri, split)
+    for hname, hs in holdout_scans.items():
+        lines_with = 0
+        shared_tris: list[str] = []
+        seen: set[tuple[str, str, str]] = set()
+        for words in hs["base_words"]:
+            hit = False
+            for i in range(max(0, len(words) - 2)):
+                tri = tuple(words[i : i + 3])
+                if tri in train_3grams:
+                    hit = True
+                    if tri not in seen and len(shared_tris) < 25:
+                        seen.add(tri)
+                        shared_tris.append(" ".join(tri))
+            if hit:
+                lines_with += 1
+        short_seq[hname] = {
+            "holdout_lines_with_shared_3gram": lines_with,
+            "holdout_rows": hs["rows"],
+            "shared_3grams_sampled": len(shared_tris),
+            "shared_3grams_sample": shared_tris,
+            "sensitivity_only_not_leak_proof": True,
+        }
+
+    # cross-source copies among training splits (stripped exact)
+    stripped_sets = {s: set(scans[s]["stripped_labels"]) - {""} for s in train_names}
+    copies: list[dict[str, Any]] = []
+    for i, a in enumerate(train_names):
+        for b in train_names[i + 1 :]:
+            shared = stripped_sets[a] & stripped_sets[b]
+            if shared:
+                copies.append(
+                    {
+                        "split_a": a,
+                        "split_b": b,
+                        "shared_stripped_labels": len(shared),
+                        "examples": sorted(shared)[:5],
+                    }
+                )
+    cross_total = sum(c["shared_stripped_labels"] for c in copies)
+
+    audit = {
+        "schema_version": 1,
+        "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "pack": pack.as_posix(),
+        "holdouts": {h: (root / rel).as_posix() for h, rel in holdout_map.items()},
+        "image_checks": {
+            "scope": "ALL images in ALL splits (no sampling)" if with_images else "disabled",
+            "exact_sha256": "full file bytes",
+            "perceptual": f"64-bit dHash (9x8 LANCZOS gradient), Hamming <= {dhash_threshold}",
+            "images_in_pack": {s: len(scans[s]["exact_hashes"]) for s in all_scan_names},
+            "images_in_holdouts": {h: len(hs["exact_hashes"]) for h, hs in holdout_scans.items()},
+            "missing_images": {s: scans[s]["missing_images"] for s in all_scan_names},
+            "broken_images": {s: scans[s]["broken_images"] for s in all_scan_names},
+        },
+        "per_holdout": per_holdout,
+        "dhash_samples": dhash_samples,
+        "near_text": near,
+        "short_shared_sequences": short_seq,
+        "cross_source_copies": copies,
+        "cross_source_shared_stripped_labels_total": cross_total,
+        "limitations": [
+            "Holdouts are the small local AI-audited/synthetic sets (dev 73, test 192, stress 316 lines); no closed >=30-document human-reviewed set exists locally.",
+            "No external locked benchmark data is present locally, so image-hash / near-text screens cover only the local holdouts.",
+            "Short shared 3-word sequences are a sensitivity screen only and are NOT treated as leak proof.",
+            "Character-level Levenshtein is computed on normalised labels; candidate pairs are length-blocked (necessary bound for ratio>=0.90).",
+        ],
+    }
+    return audit
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--lock", type=Path, default=DEFAULT_LOCK_PATH)
@@ -1064,7 +1516,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--sets", nargs="+", default=["all"], help="groups or dataset names to audit")
     ap.add_argument("--allow-missing-sources", action="store_true", help="allow missing active sources (tests only)")
     ap.add_argument("--no-reconstruct-corpus", action="store_true", help="skip Stage-1 ordered corpus replay")
-    ap.add_argument("--json-out", type=Path, required=True, help="output contamination_audit.json")
+    ap.add_argument("--json-out", type=Path, help="output contamination_audit.json")
     ap.add_argument("--md-out", type=Path, help="optional output CONTAMINATION.md")
     ap.add_argument("--recitation-run-dir", type=Path, help="cloud run dir whose RECITATION refusals to report")
     ap.add_argument("--recitation-model", default="Gemini 3.8 Flash", help="display name for --recitation-run-dir")
@@ -1073,39 +1525,64 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help=f"local {QARI_SEEMORG_REPO}@{QARI_SEEMORG_COMMIT[:8]} snapshot (5 pinned JSON files) for the Qari screen",
     )
-    args = ap.parse_args(argv)
-
-    lock = load_lock(args.lock)
-    names: list[str] = []
-    for s in args.sets:
-        for ds in DATASET_GROUPS.get(s, [s]):
-            if ds not in names:
-                names.append(ds)
-
-    audit = run_contamination_audit(
-        lock=lock,
-        data_root=args.data_root,
-        dataset_names=names,
-        data_dir=args.data_dir,
-        dev_ids_path=args.dev_ids,
-        hindawi_provenance_path=args.hindawi_provenance,
-        allow_missing_sources=args.allow_missing_sources,
-        reconstruct_corpus=not args.no_reconstruct_corpus,
-        qari_seemorg_dir=args.qari_seemorg_dir,
+    ap.add_argument(
+        "--v4-pack",
+        type=Path,
+        help="run the V4 local-pack extension (A13: full image SHA/dHash, Levenshtein, short sequences, cross-source copies)",
     )
-    atomic_write_json(args.json_out, audit)
-    print(f"Saved {args.json_out}")
-    if args.md_out is not None:
-        recitation = None
-        if args.recitation_run_dir is not None:
-            recitation = {
-                "model": args.recitation_model,
-                "datasets": count_refusal_finish_reasons(args.recitation_run_dir),
-            }
-        md = render_contamination_markdown(audit, recitation)
-        args.md_out.parent.mkdir(parents=True, exist_ok=True)
-        args.md_out.write_text(md, encoding="utf-8")
-        print(f"Saved {args.md_out}")
+    ap.add_argument("--v4-out-json", type=Path, help="output JSON for the V4 local-pack extension")
+    ap.add_argument("--v4-out-md", type=Path, help="optional markdown output for the V4 local-pack extension")
+    ap.add_argument("--v4-holdout-root", type=Path, default=REPO_ROOT, help="root holding the default holdout paths")
+    args = ap.parse_args(argv)
+    if args.json_out is None and args.v4_pack is None:
+        ap.error("--json-out is required unless --v4-pack is used")
+
+    if args.json_out is not None:
+        lock = load_lock(args.lock)
+        names: list[str] = []
+        for s in args.sets:
+            for ds in DATASET_GROUPS.get(s, [s]):
+                if ds not in names:
+                    names.append(ds)
+
+        audit = run_contamination_audit(
+            lock=lock,
+            data_root=args.data_root,
+            dataset_names=names,
+            data_dir=args.data_dir,
+            dev_ids_path=args.dev_ids,
+            hindawi_provenance_path=args.hindawi_provenance,
+            allow_missing_sources=args.allow_missing_sources,
+            reconstruct_corpus=not args.no_reconstruct_corpus,
+            qari_seemorg_dir=args.qari_seemorg_dir,
+        )
+        atomic_write_json(args.json_out, audit)
+        print(f"Saved {args.json_out}")
+        if args.md_out is not None:
+            recitation = None
+            if args.recitation_run_dir is not None:
+                recitation = {
+                    "model": args.recitation_model,
+                    "datasets": count_refusal_finish_reasons(args.recitation_run_dir),
+                }
+            md = render_contamination_markdown(audit, recitation)
+            args.md_out.parent.mkdir(parents=True, exist_ok=True)
+            args.md_out.write_text(md, encoding="utf-8")
+            print(f"Saved {args.md_out}")
+
+    if args.v4_pack is not None:
+        v4_audit = audit_v4_local_pack(args.v4_pack, holdout_root=args.v4_holdout_root)
+        out_json = args.v4_out_json or (
+            (args.json_out.with_name("v4_contamination_extension.json")) if args.json_out is not None else None
+        )
+        if out_json is None:
+            raise SystemExit("--v4-out-json is required with --v4-pack when --json-out is not given")
+        atomic_write_json(out_json, v4_audit)
+        print(f"Saved {out_json}")
+        if args.v4_out_md is not None:
+            args.v4_out_md.parent.mkdir(parents=True, exist_ok=True)
+            args.v4_out_md.write_text(_v4_render_markdown(v4_audit), encoding="utf-8")
+            print(f"Saved {args.v4_out_md}")
     return 0
 
 

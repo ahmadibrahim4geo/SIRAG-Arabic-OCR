@@ -12,7 +12,7 @@ import shutil
 import stat
 import tempfile
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
 from pathlib import Path
 
 from ..bundled import bundled_model_dir
@@ -34,18 +34,22 @@ from ._paths import (
     _validate_dir_ancestors,
     _validate_safe_component,
 )
+from .academic import extract_pdf_academic_metadata
 from .analyze import ASSET_LABELS, Models, _safe_asset_stem, analyze_page
 from .book_rules import fix_book
 from .couplets import CoupletModel
 from .english import EnglishReader
 from .epub import write_epub
+from .equations import EquationRecord, classify_equation_script, latex_to_mathml, split_equation_number
 from .export import DEFAULT_PAGE_SEPARATOR, write_docx, write_jsonl, write_markdown, write_text
+from .figure_data import build_figure_data
 from .layout_detector import LayoutDetector
-from .page import SCHEMA_VERSION, Page
+from .page import Page
 from .render import BookRenderer, html_document
 from .searchable_pdf import write_searchable_pdf
 from .source import IMAGE_SUFFIXES, iter_pages
 from .spatial_layout import analyze_book_layouts, render_spatial_html, spatial_docx_bytes
+from .table_export import table_review_entries, xlsx_bytes, xlsx_sheets_from_pages
 from .tables import TableModel
 from .text_lines import TextLineDetector
 from .toc import table_of_contents
@@ -66,11 +70,222 @@ _ELIGIBLE_ROOT_ARTIFACTS = frozenset(
         "book.docx",
         "book.jsonl",
         "book.txt",
+        "book.layout.json",
+        "book.xlsx",
+        "book.figures.json",
+        "book.academic.json",
+        "book.equations.json",
         "searchable.pdf",
     }
 )
-_ALLOWED_MANIFEST_KEYS = frozenset({"schema_version", "pages", "artifact_digests", "manifest_sha256"})
+LAYOUT_PROFILES = ("strict", "reflow", "visual", "academic")
+# Output-directory manifest schema is independent of the page-record schema (page records are v2
+# with a v1 migration path; manifests remain v1 and are still accepted/rewritten as v1).
+MANIFEST_SCHEMA_VERSION = 1
+_ALLOWED_MANIFEST_KEYS = frozenset(
+    {"schema_version", "pages", "artifact_digests", "manifest_sha256", "table_review"}
+)
 _ALLOWED_MANIFEST_PAGE_KEYS = frozenset({"id", "source_name"})
+
+
+def resolve_layout_profile(
+    profile: str | None,
+    *,
+    page_breaks: bool,
+    preserve_layout: bool,
+    compress_images: bool,
+    hybrid_digital: bool,
+) -> tuple[bool, bool, bool, bool, bool]:
+    """Resolve an explicit layout profile into concrete output flags (A44).
+
+    Returns ``(page_breaks, preserve_layout, compress_images, hybrid_digital, strict_fit)``.
+    ``profile=None`` keeps legacy explicit-flag behavior. ``strict`` keeps each source page 1:1
+    through the spatial engine, prefers clean digital text, leaves lossy image compression off
+    unless explicitly requested, and fails loudly when a page cannot fit the measured budget.
+    ``visual`` keeps the same page-preserving defaults but records overflow in
+    ``book.layout.json`` instead of raising. ``reflow`` selects the classic flowing layout.
+    """
+    if profile is None or profile == "legacy":
+        return page_breaks, preserve_layout, compress_images, hybrid_digital, False
+    if profile == "strict":
+        return True, True, bool(compress_images), True, True
+    if profile == "visual":
+        return True, True, bool(compress_images), False, False
+    if profile == "reflow":
+        return bool(page_breaks), False, bool(compress_images), bool(hybrid_digital), False
+    if profile == "academic":
+        return False, False, bool(compress_images), True, False
+    raise ValueError(f"unknown layout profile {profile!r}; expected one of {LAYOUT_PROFILES} or None")
+
+
+class ConversionCancelled(Exception):
+    """Raised when a cancellation callback asks to stop before anything is published (A45)."""
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _checkpoint_fingerprint(
+    supplied_paths: Sequence[Path],
+    pdf_snapshots: Mapping[str, tuple[Path, str]],
+    pages: Sequence[int] | None,
+    *,
+    hybrid_digital: bool,
+    diacritics_mode: str,
+    model_paths: ModelPaths | None,
+) -> dict:
+    """Identity of a conversion job: inputs + page selection + analysis-affecting options (A45)."""
+    inputs: list[dict[str, str]] = []
+    for p in supplied_paths:
+        canonical = str(p.resolve(strict=False))
+        snap = pdf_snapshots.get(canonical)
+        digest = snap[1] if snap is not None else _read_and_hash_regular_file(p)
+        inputs.append({"name": p.name, "sha256": digest})
+    model_spec: object = "default"
+    if model_paths is not None:
+        model_spec = {f.name: getattr(model_paths, f.name) for f in fields(model_paths)}
+    return {
+        "inputs": inputs,
+        "pages": list(pages) if pages is not None else None,
+        "hybrid_digital": bool(hybrid_digital),
+        "diacritics_mode": diacritics_mode,
+        "model_spec": model_spec,
+    }
+
+
+def _load_checkpoint(
+    ckpt: Path, fingerprint: dict, total: int
+) -> tuple[dict[int, dict], dict[str, dict]]:
+    """Load validated completed pages from ``ckpt``; refuses mixed or tampered checkpoints (A45)."""
+    index_path = ckpt / "checkpoint.json"
+    if not index_path.exists():
+        if any(ckpt.iterdir()):
+            raise ValueError(
+                f"checkpoint directory {ckpt} is not empty and has no checkpoint.json; choose a fresh directory"
+            )
+        return {}, {}
+    try:
+        data = json.loads(index_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"checkpoint {index_path} is not valid JSON: {exc}") from exc
+    if not isinstance(data, dict) or data.get("schema_version") != 1:
+        raise ValueError(f"unsupported checkpoint format in {index_path}; choose a fresh checkpoint directory")
+    if data.get("fingerprint") != fingerprint:
+        raise ValueError(
+            f"checkpoint {ckpt} belongs to different inputs or conversion options; use a fresh checkpoint directory"
+        )
+    if data.get("total") != total:
+        raise ValueError(f"checkpoint {ckpt} has total={data.get('total')!r}, expected {total}; use a fresh directory")
+    raw_completed = data.get("completed")
+    if not isinstance(raw_completed, dict):
+        raise ValueError(f"invalid completed map in checkpoint {index_path}; choose a fresh checkpoint directory")
+    completed: dict[int, dict] = {}
+    entries: dict[str, dict] = {}
+    for key, entry in raw_completed.items():
+        if not isinstance(key, str) or not key.isdigit() or not isinstance(entry, dict):
+            raise ValueError(f"invalid completed entry {key!r} in checkpoint {index_path}")
+        idx = int(key)
+        if not 0 <= idx < total:
+            raise ValueError(f"checkpoint page index {idx} out of range 0..{total - 1}")
+        pid = entry.get("page_id")
+        if pid != _page_id(idx, total):
+            raise ValueError(f"checkpoint page id {pid!r} does not match expected {_page_id(idx, total)!r}")
+        page_path = ckpt / "pages" / f"{pid}.json"
+        if not page_path.is_file():
+            raise ValueError(f"checkpoint page record missing: {page_path}")
+        if _file_sha256(page_path) != entry.get("sha256"):
+            raise ValueError(f"checkpoint page record was modified: {page_path}; use a fresh checkpoint directory")
+        try:
+            page_obj = Page.from_dict(json.loads(page_path.read_text(encoding="utf-8")))
+        except (json.JSONDecodeError, ValueError) as exc:
+            raise ValueError(f"checkpoint page record {page_path} is invalid: {exc}") from exc
+        if page_obj.name != pid:
+            raise ValueError(f"checkpoint page record {page_path} has name {page_obj.name!r}, expected {pid!r}")
+        scan_rel = entry.get("scan_rel")
+        if scan_rel is not None:
+            if scan_rel != f"pages/{pid}.jpg":
+                raise ValueError(f"invalid scan path {scan_rel!r} in checkpoint {ckpt}")
+            scan_path = ckpt / scan_rel
+            if not scan_path.is_file() or _file_sha256(scan_path) != entry.get("scan_sha256"):
+                raise ValueError(f"checkpoint scan {scan_path} is missing or modified; use a fresh checkpoint directory")
+        assets = entry.get("assets")
+        if not isinstance(assets, dict):
+            raise ValueError(f"invalid assets map for page {pid} in checkpoint {ckpt}")
+        for rel, digest in assets.items():
+            parts = rel.split("/") if isinstance(rel, str) else []
+            if len(parts) != 2 or parts[0] != "assets" or not parts[1] or parts[1] in {".", ".."}:
+                raise ValueError(f"invalid asset path {rel!r} in checkpoint {ckpt}")
+            asset_path = ckpt / rel
+            if not asset_path.is_file() or _file_sha256(asset_path) != digest:
+                raise ValueError(
+                    f"checkpoint asset {asset_path} is missing or modified; use a fresh checkpoint directory"
+                )
+        completed[idx] = {"page": page_obj, "scan_rel": scan_rel, "assets": dict(assets)}
+        entries[key] = entry
+    return completed, entries
+
+
+def _persist_checkpoint_result(
+    ckpt: Path,
+    entries: dict[str, dict],
+    fingerprint: dict,
+    total: int,
+    idx: int,
+    page: Page,
+    scan_rel: str | None,
+    gen_assets: Mapping[str, str],
+    stage: Path,
+) -> None:
+    """Copy one analyzed page (record + crops + scan) into the durable checkpoint, then update index."""
+    pages_dir = ckpt / "pages"
+    assets_dir = ckpt / "assets"
+    pages_dir.mkdir(exist_ok=True)
+    assets_dir.mkdir(exist_ok=True)
+    page_path = pages_dir / f"{page.name}.json"
+    _atomic_write_text(page_path, json.dumps(page.to_dict(), ensure_ascii=False))
+    stored_assets: dict[str, str] = {}
+    for rel in sorted(gen_assets):
+        src = stage / rel
+        dst = ckpt / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, dst)
+        stored_assets[rel] = _file_sha256(dst)
+    scan_sha: str | None = None
+    if scan_rel is not None:
+        src = stage / scan_rel
+        dst = ckpt / scan_rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, dst)
+        scan_sha = _file_sha256(dst)
+    entries[str(idx)] = {
+        "page_id": page.name,
+        "sha256": _file_sha256(page_path),
+        "scan_rel": scan_rel,
+        "scan_sha256": scan_sha,
+        "assets": stored_assets,
+    }
+    index = {
+        "schema_version": 1,
+        "fingerprint": fingerprint,
+        "total": total,
+        "completed": entries,
+    }
+    _atomic_write_text(ckpt / "checkpoint.json", json.dumps(index, ensure_ascii=False, indent=2) + "\n")
+
+
+def _restore_checkpoint_files(ckpt: Path, completed: Mapping[int, dict], stage: Path) -> None:
+    """Copy persisted crops and scan images for resumed pages into the build stage."""
+    for entry in completed.values():
+        rels = list(entry["assets"])
+        if entry["scan_rel"] is not None:
+            rels.append(entry["scan_rel"])
+        for rel in rels:
+            dst = stage / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ckpt / rel, dst)
 
 
 def _manifest_payload_sha256(data: Mapping[str, object]) -> str:
@@ -91,6 +306,8 @@ class Result:
     jsonl: Path | None = None
     text: Path | None = None
     manifest: Path | None = None
+    xlsx: Path | None = None
+    figure_data: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -101,6 +318,7 @@ class ModelPaths:
     couplets: str
     english: str | None = None
     tables: str | None = None
+    table_unet: str | None = None
 
 
 @dataclass(frozen=True)
@@ -149,6 +367,11 @@ def resolve_model_paths(
     couplets_file = resolve(BOOK_MODELS["couplets"], repo_id, allow_aux_fallback=True)
     english_file = resolve(BOOK_MODELS["english"], repo_id, allow_aux_fallback=True) if english else None
     tables_file = _optional(lambda: resolve(BOOK_MODELS["tables"], repo_id, allow_aux_fallback=True))
+    table_unet_file: str | None = None
+    if model_dir is not None:
+        local_unet = Path(model_dir) / "book" / "table_unet.onnx"
+        if local_unet.is_file():
+            table_unet_file = str(local_unet)
     return ModelPaths(
         reader=reader_file,
         lines=lines_file,
@@ -156,6 +379,7 @@ def resolve_model_paths(
         couplets=couplets_file,
         english=english_file,
         tables=tables_file,
+        table_unet=table_unet_file,
     )
 
 
@@ -167,7 +391,11 @@ def load_models_from_paths(paths: ModelPaths, threads: int | None = None) -> Mod
         layout=LayoutDetector(paths.layout, threads=threads),
         couplets=CoupletModel(paths.couplets, threads=threads),
         english=EnglishReader(paths.english, threads=threads) if paths.english else None,
-        tables=_optional(lambda: TableModel(paths.tables, threads=threads)) if paths.tables else None,
+        tables=(
+            _optional(lambda: TableModel(paths.tables, threads=threads, unet_path=paths.table_unet))
+            if paths.tables
+            else None
+        ),
     )
 
 
@@ -223,10 +451,12 @@ def _page_id(idx: int, total: int) -> str:
 
 
 def _is_generated_crop_for_stems(leaf: str, asset_stems: set[str]) -> bool:
-    """Return True if ``leaf`` matches ``<stem>_<digits>_<label>.png`` for a known page stem."""
-    if not leaf.endswith(".png"):
+    """Return True if ``leaf`` matches ``<stem>_<digits>_<label>.(png|jpg|jpeg)`` for a known page stem."""
+    lower = leaf.lower()
+    suffix = next((ext for ext in (".png", ".jpg", ".jpeg") if lower.endswith(ext)), None)
+    if suffix is None or not leaf.endswith(suffix):
         return False
-    parts = leaf[:-4].rsplit("_", 2)
+    parts = leaf[: -len(suffix)].rsplit("_", 2)
     if len(parts) != 3:
         return False
     stem, idx_str, label = parts
@@ -246,10 +476,10 @@ def _validate_page_and_asset_names(pages: Sequence[Page]) -> None:
 
 def _parse_manifest_pages(data: Mapping[str, object], manifest_path: Path) -> list[tuple[str, str | None]]:
     version = data.get("schema_version")
-    if type(version) is not int or version != SCHEMA_VERSION:
+    if type(version) is not int or version != MANIFEST_SCHEMA_VERSION:
         raise ValueError(
-            f"unsupported manifest schema_version {version!r} in {manifest_path} (expected {SCHEMA_VERSION}); "
-            "regenerate into a fresh output directory"
+            f"unsupported manifest schema_version {version!r} in {manifest_path} "
+            f"(expected {MANIFEST_SCHEMA_VERSION}); regenerate into a fresh output directory"
         )
     raw_pages = data.get("pages")
     if not isinstance(raw_pages, list):
@@ -647,7 +877,14 @@ def _stage_analyzed_page(
         if not _is_generated_crop_for_stems(safe_name, asset_stems):
             raise ValueError(f"unexpected generated asset filename {safe_name!r} for page {page_id!r}")
         crop_path = stage / "assets" / safe_name
-        crop.save(crop_path)  # type: ignore[attr-defined]
+        if isinstance(crop, (bytes, bytearray)):
+            # Preserve original PDF image bytes (e.g. raw JPEG stream) or pre-rendered PNG bytes
+            # exactly as produced; never re-encode through PIL here.
+            if not crop:
+                raise ValueError(f"empty generated asset bytes for {safe_name!r}")
+            crop_path.write_bytes(bytes(crop))
+        else:
+            crop.save(crop_path)  # type: ignore[attr-defined]
         generated_assets[f"assets/{safe_name}"] = _file_sha256(crop_path)
     scan_rel: str | None = None
     if item_source is not None and item_source.scan:
@@ -705,6 +942,82 @@ def _worker_run_chunk(
     return results
 
 
+def _pending_task_units(
+    tasks: Sequence[tuple[str, list[int] | None, list[int]]],
+    completed: Mapping[int, dict],
+) -> list[tuple[str, list[int] | None, list[int]]]:
+    """Filter planned chunks to page indices not yet present in a checkpoint (A45)."""
+    units: list[tuple[str, list[int] | None, list[int]]] = []
+    for p_str, nums, idxs in tasks:
+        if nums is None:
+            if idxs and idxs[0] not in completed:
+                units.append((p_str, None, list(idxs)))
+            continue
+        pairs = [(num, idx) for num, idx in zip(nums, idxs) if idx not in completed]
+        if pairs:
+            units.append((p_str, [num for num, _ in pairs], [idx for _, idx in pairs]))
+    return units
+
+
+def _available_ram_bytes() -> int | None:
+    """Best-effort available physical RAM in bytes (Windows/Linux), without external deps."""
+    import sys
+
+    if sys.platform == "win32":
+        try:
+            import ctypes
+
+            class _MemStatus(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", ctypes.c_ulong),
+                    ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+
+            st = _MemStatus()
+            st.dwLength = ctypes.sizeof(_MemStatus)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):
+                return int(st.ullAvailPhys)
+        except Exception:
+            return None
+    else:
+        try:
+            for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) * 1024
+        except Exception:
+            return None
+    return None
+
+
+def _cap_workers_for_memory(requested: int, total_pages: int) -> int:
+    """Cap worker processes against available RAM (~1.4 GB per ONNX worker) to prevent OOM."""
+    req = max(1, min(int(requested), max(1, int(total_pages))))
+    if req <= 1:
+        return 1
+    avail = _available_ram_bytes()
+    if avail is None:
+        return req
+    per_worker_bytes = int(1.4 * 1024**3)
+    reserve_bytes = int(2.0 * 1024**3)
+    safe_cap = max(1, (avail - reserve_bytes) // per_worker_bytes)
+    if req > safe_cap:
+        log.warning(
+            "capping workers from %d to %d based on available RAM (%.1f GB free)",
+            req,
+            safe_cap,
+            avail / (1024**3),
+        )
+        return int(safe_cap)
+    return req
+
+
 def convert(
     inputs: str | Path | Sequence[str | Path],
     out_dir: str | Path,
@@ -721,8 +1034,20 @@ def convert(
     force_searchable_pdf: bool = False,
     hybrid_digital: bool = False,
     diacritics_mode: str = "preserve",
+    profile: str | None = None,
     progress: Callable[[int, Page], None] | None = None,
+    checkpoint_dir: str | Path | None = None,
+    cancel: Callable[[], bool] | None = None,
+    xlsx: bool = False,
+    figure_data: bool = False,
 ) -> Result:
+    page_breaks, preserve_layout, compress_images, hybrid_digital, strict_fit = resolve_layout_profile(
+        profile,
+        page_breaks=page_breaks,
+        preserve_layout=preserve_layout,
+        compress_images=compress_images,
+        hybrid_digital=hybrid_digital,
+    )
     raw_list = [inputs] if isinstance(inputs, (str, Path)) else list(inputs)
     if not raw_list:
         raise ValueError("at least one input path is required")
@@ -744,12 +1069,52 @@ def convert(
     for anc in _missing_ancestors(out):
         _assert_not_input_collision(anc, protected_index)
     if out.is_dir():
-        for name in ("book.epub", "book.html", "book.md", "book.docx", "book.jsonl", "book.txt", "manifest.json"):
+        preflight_names = [
+            "book.epub",
+            "book.html",
+            "book.md",
+            "book.docx",
+            "book.jsonl",
+            "book.txt",
+            "book.layout.json",
+            "manifest.json",
+        ]
+        if xlsx:
+            preflight_names.append("book.xlsx")
+        if figure_data:
+            preflight_names.append("book.figures.json")
+        for name in preflight_names:
             _check_destination_ownership(out / name, out, prior, protected_index)
 
     with tempfile.TemporaryDirectory(prefix=".sirag-ocr-inputs-") as input_snap_dir:
         pdf_snapshots = _snapshot_pdf_inputs(supplied_paths, Path(input_snap_dir))
         tasks, total = _plan_chunks(supplied_paths, pages, pdf_snapshots=pdf_snapshots)
+
+        checkpoint: Path | None = None
+        fingerprint: dict = {}
+        ckpt_entries: dict[str, dict] = {}
+        completed_pages: dict[int, dict] = {}
+        if checkpoint_dir is not None:
+            checkpoint = Path(checkpoint_dir)
+            if checkpoint.exists() and not checkpoint.is_dir():
+                raise ValueError(f"checkpoint path {checkpoint} is not a directory")
+            checkpoint.mkdir(parents=True, exist_ok=True)
+            fingerprint = _checkpoint_fingerprint(
+                supplied_paths,
+                pdf_snapshots,
+                pages,
+                hybrid_digital=hybrid_digital,
+                diacritics_mode=diacritics_mode,
+                model_paths=model_paths,
+            )
+            completed_pages, ckpt_entries = _load_checkpoint(checkpoint, fingerprint, total)
+            if completed_pages:
+                log.info(
+                    "checkpoint %s: resuming with %d/%d pages already analyzed",
+                    checkpoint,
+                    len(completed_pages),
+                    total,
+                )
 
         with contextlib.ExitStack() as stack:
             stack.enter_context(_managed_output_dir(out, enabled=True))
@@ -758,89 +1123,153 @@ def convert(
             (stage / "assets").mkdir(exist_ok=True)
             generated_scan_images: set[str] = set()
             generated_assets: dict[str, str] = {}
+            processed = 0
+            for idx in sorted(completed_pages):
+                entry = completed_pages[idx]
+                if entry["scan_rel"] is not None:
+                    generated_scan_images.add(entry["scan_rel"])
+                generated_assets.update(entry["assets"])
+            if completed_pages:
+                _restore_checkpoint_files(checkpoint, completed_pages, stage)  # type: ignore[arg-type]
+                for idx in sorted(completed_pages):
+                    if progress:
+                        progress(processed, completed_pages[idx]["page"])
+                    processed += 1
 
             if workers > 1 and models is None:
-                resolved = model_paths or resolve_model_paths()
+                effective_workers = _cap_workers_for_memory(workers, total)
                 ordered: list[Page | None] = [None] * total
-                completed = 0
-                with concurrent.futures.ProcessPoolExecutor(
-                    max_workers=workers, initializer=_worker_init, initargs=(resolved,)
-                ) as pool:
+                for idx, entry in completed_pages.items():
+                    ordered[idx] = entry["page"]
+                pending = _pending_task_units(tasks, completed_pages)
+                if pending:
+                    resolved = model_paths or resolve_model_paths()
+                    pool = concurrent.futures.ProcessPoolExecutor(
+                        max_workers=effective_workers, initializer=_worker_init, initargs=(resolved,)
+                    )
                     futs = []
-                    for p_str, nums, idxs in tasks:
-                        p_obj = Path(p_str)
-                        canonical = str(p_obj.resolve(strict=False))
-                        snap_info = pdf_snapshots.get(canonical)
-                        futs.append(
-                            pool.submit(
-                                _worker_run_chunk,
-                                (
-                                    p_str,
-                                    canonical if snap_info is not None else None,
-                                    str(snap_info[0]) if snap_info is not None else None,
-                                    snap_info[1] if snap_info is not None else None,
-                                    nums,
-                                    str(stage),
-                                    idxs,
-                                    total,
-                                    hybrid_digital,
-                                    diacritics_mode,
-                                ),
+                    try:
+                        for p_str, nums, idxs in pending:
+                            if cancel is not None and cancel():
+                                raise ConversionCancelled("conversion cancelled")
+                            p_obj = Path(p_str)
+                            canonical = str(p_obj.resolve(strict=False))
+                            snap_info = pdf_snapshots.get(canonical)
+                            futs.append(
+                                pool.submit(
+                                    _worker_run_chunk,
+                                    (
+                                        p_str,
+                                        canonical if snap_info is not None else None,
+                                        str(snap_info[0]) if snap_info is not None else None,
+                                        snap_info[1] if snap_info is not None else None,
+                                        nums,
+                                        str(stage),
+                                        idxs,
+                                        total,
+                                        hybrid_digital,
+                                        diacritics_mode,
+                                    ),
+                                )
                             )
-                        )
-                    for fut in concurrent.futures.as_completed(futs):
-                        for idx, page_dict, scan_rel, gen_assets in fut.result():
-                            page_obj = Page.from_dict(page_dict)
-                            ordered[idx] = page_obj
-                            if scan_rel is not None:
-                                generated_scan_images.add(scan_rel)
-                            generated_assets.update(gen_assets)
-                            if progress:
-                                progress(completed, page_obj)
-                            completed += 1
+                        for fut in concurrent.futures.as_completed(futs):
+                            if cancel is not None and cancel():
+                                raise ConversionCancelled("conversion cancelled")
+                            for idx, page_dict, scan_rel, gen_assets in fut.result():
+                                page_obj = Page.from_dict(page_dict)
+                                ordered[idx] = page_obj
+                                if scan_rel is not None:
+                                    generated_scan_images.add(scan_rel)
+                                generated_assets.update(gen_assets)
+                                if checkpoint is not None:
+                                    _persist_checkpoint_result(
+                                        checkpoint,
+                                        ckpt_entries,
+                                        fingerprint,
+                                        total,
+                                        idx,
+                                        page_obj,
+                                        scan_rel,
+                                        gen_assets,
+                                        stage,
+                                    )
+                                if progress:
+                                    progress(processed, page_obj)
+                                processed += 1
+                    except BaseException:
+                        for f in futs:
+                            f.cancel()
+                        pool.shutdown(wait=True, cancel_futures=True)
+                        raise
+                    else:
+                        pool.shutdown(wait=True)
                 analyzed = [p for p in ordered if p is not None]
             else:
-                models = models or (load_models_from_paths(model_paths) if model_paths else load_models())
-                analyzed = []
-                k = 0
-                for p in supplied_paths:
-                    canonical = str(p.resolve(strict=False))
-                    snap_info = pdf_snapshots.get(canonical)
-                    it = iter_pages(
-                        p,
-                        pages if p.suffix.lower() == ".pdf" else None,
-                        _snapshot_path=snap_info[0] if snap_info is not None else None,
-                        _pdf_sha256=snap_info[1] if snap_info is not None else None,
-                        _canonical_pdf=canonical if snap_info is not None else None,
-                        _display_stem=p.stem,
-                    )
-                    for item in it:
-                        page_id = _page_id(k, total)
-                        if hybrid_digital or diacritics_mode != "preserve":
-                            result = analyze_page(
-                                models,
-                                page_id,
-                                item.image,
-                                item.source,
-                                hybrid_digital=hybrid_digital,
-                                diacritics_mode=diacritics_mode,
-                                _pdf_snapshot=str(snap_info[0]) if snap_info is not None else None,
-                            )
-                        else:
-                            result = analyze_page(models, page_id, item.image, item.source)
-                        result.page.source_name = item.name
-                        result.page.image_path = item.image_path if item.source is None else None
-                        scan_rel, gen_assets = _stage_analyzed_page(
-                            stage, page_id, item.image, item.source, result.crops
+                analyzed_map: dict[int, Page] = {idx: entry["page"] for idx, entry in completed_pages.items()}
+                units = _pending_task_units(tasks, completed_pages)
+                if units:
+                    models = models or (load_models_from_paths(model_paths) if model_paths else load_models())
+                    for p_str, nums, idxs in units:
+                        p = Path(p_str)
+                        canonical = str(p.resolve(strict=False))
+                        snap_info = pdf_snapshots.get(canonical)
+                        it = iter_pages(
+                            p,
+                            nums,
+                            _snapshot_path=snap_info[0] if snap_info is not None else None,
+                            _pdf_sha256=snap_info[1] if snap_info is not None else None,
+                            _canonical_pdf=canonical if snap_info is not None else None,
+                            _display_stem=p.stem,
                         )
-                        if scan_rel is not None:
-                            generated_scan_images.add(scan_rel)
-                        generated_assets.update(gen_assets)
-                        analyzed.append(result.page)
-                        if progress:
-                            progress(k, result.page)
-                        k += 1
+                        try:
+                            for idx, item in zip(idxs, it):
+                                if cancel is not None and cancel():
+                                    raise ConversionCancelled("conversion cancelled")
+                                page_id = _page_id(idx, total)
+                                if hybrid_digital or diacritics_mode != "preserve":
+                                    result = analyze_page(
+                                        models,
+                                        page_id,
+                                        item.image,
+                                        item.source,
+                                        hybrid_digital=hybrid_digital,
+                                        diacritics_mode=diacritics_mode,
+                                        _pdf_snapshot=str(snap_info[0]) if snap_info is not None else None,
+                                    )
+                                else:
+                                    result = analyze_page(models, page_id, item.image, item.source)
+                                result.page.source_name = item.name
+                                result.page.image_path = item.image_path if item.source is None else None
+                                scan_rel, gen_assets = _stage_analyzed_page(
+                                    stage, page_id, item.image, item.source, result.crops
+                                )
+                                if scan_rel is not None:
+                                    generated_scan_images.add(scan_rel)
+                                generated_assets.update(gen_assets)
+                                if checkpoint is not None:
+                                    _persist_checkpoint_result(
+                                        checkpoint,
+                                        ckpt_entries,
+                                        fingerprint,
+                                        total,
+                                        idx,
+                                        result.page,
+                                        scan_rel,
+                                        gen_assets,
+                                        stage,
+                                    )
+                                analyzed_map[idx] = result.page
+                                if progress:
+                                    progress(processed, result.page)
+                                processed += 1
+                        finally:
+                            close = getattr(it, "close", None)
+                            if close is not None:
+                                close()
+                analyzed = [analyzed_map[i] for i in range(total) if i in analyzed_map]
 
+            if cancel is not None and cancel():
+                raise ConversionCancelled("conversion cancelled")
             return build_outputs(
                 analyzed,
                 out,
@@ -856,6 +1285,10 @@ def convert(
                 _verified_snapshots=pdf_snapshots,
                 _extra_protected_inputs=extra_protected,
                 _prior_manifest=prior,
+                profile=profile,
+                strict_fit=strict_fit,
+                xlsx=xlsx,
+                figure_data=figure_data,
             )
 
 
@@ -875,7 +1308,13 @@ def build_outputs(
     _verified_snapshots: Mapping[str, tuple[Path, str]] | None = None,
     _extra_protected_inputs: Sequence[Path] = (),
     _prior_manifest: _PriorManifest | None = None,
+    profile: str | None = None,
+    strict_fit: bool = False,
+    xlsx: bool = False,
+    figure_data: bool = False,
 ) -> Result:
+    if profile not in (None, "legacy") and profile not in LAYOUT_PROFILES:
+        raise ValueError(f"unknown layout profile {profile!r}; expected one of {LAYOUT_PROFILES} or None")
     out_dir = _prepare_output_dir(Path(out))
     _validate_page_and_asset_names(pages)
     _validate_output_subdirs(out_dir)
@@ -890,10 +1329,30 @@ def build_outputs(
         else (_load_prior_manifest(out_dir) if out_dir.is_dir() else _PriorManifest(exists=False, artifact_digests={}))
     )
 
-    needs_searchable_pdf = any(p.source is not None and (force_searchable_pdf or not p.source.has_text) for p in pages)
-    early_roots = ["book.epub", "book.html", "book.md", "book.docx", "book.jsonl", "book.txt", "manifest.json"]
+    needs_searchable_pdf = any(
+        (p.source is not None and (force_searchable_pdf or not p.source.has_text))
+        or (p.source is None and force_searchable_pdf and p.image_path)
+        for p in pages
+    )
+    early_roots = [
+        "book.epub",
+        "book.html",
+        "book.md",
+        "book.docx",
+        "book.jsonl",
+        "book.txt",
+        "book.layout.json",
+        "manifest.json",
+    ]
     if needs_searchable_pdf:
         early_roots.append("searchable.pdf")
+    if xlsx:
+        early_roots.append("book.xlsx")
+    if figure_data:
+        early_roots.append("book.figures.json")
+    if profile == "academic":
+        early_roots.append("book.academic.json")
+        early_roots.append("book.equations.json")
     for name in early_roots:
         _check_destination_ownership(out_dir / name, out_dir, prior, protected_index)
     for p in pages:
@@ -915,6 +1374,14 @@ def build_outputs(
         if needs_searchable_pdf:
             pdf_snap_dir = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix=".sirag-ocr-pdfsnap-")))
             verified_snapshots = _ensure_verified_pdf_snapshots(pages, pdf_snap_dir, _verified_snapshots)
+        elif figure_data:
+            # The side-car reads the PDF text layer; verify snapshot hashes when source PDFs are
+            # available, and degrade to honest "unreadable" records when an offline rebuild has no PDF.
+            pdf_snap_dir = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix=".sirag-ocr-pdfsnap-")))
+            try:
+                verified_snapshots = _ensure_verified_pdf_snapshots(pages, pdf_snap_dir, _verified_snapshots)
+            except FileNotFoundError:
+                verified_snapshots = None
         else:
             _verify_present_pdf_sources(pages, _verified_snapshots)
 
@@ -922,9 +1389,14 @@ def build_outputs(
         for p in pages:
             (stage_pages / f"{p.name}.json").write_text(json.dumps(p.to_dict(), ensure_ascii=False), encoding="utf-8")
 
+        is_academic = profile == "academic"
         effective_page_breaks = page_breaks or preserve_layout
         page_numbers = [p.page_number if p.page_number is not None else idx for idx, p in enumerate(pages, start=1)]
-        renderer = BookRenderer(page_breaks=effective_page_breaks, preserve_layout=preserve_layout)
+        renderer = BookRenderer(
+            page_breaks=effective_page_breaks,
+            preserve_layout=preserve_layout,
+            academic_citations=is_academic,
+        )
         chunks = renderer.render(pages)
         toc = table_of_contents(renderer.headings, len(chunks))
         used = {a.file for p in pages for a in p.assets}
@@ -938,9 +1410,32 @@ def build_outputs(
         write_epub(stage / "book.epub", title, chunks, toc, assets, compress_images=compress_images)
         if preserve_layout:
             spatial_layouts = analyze_book_layouts(pages)
+            fit_report: list[dict] = []
             (stage / "book.html").write_text(render_spatial_html(title, spatial_layouts), encoding="utf-8")
             (stage / "book.docx").write_bytes(
-                spatial_docx_bytes(spatial_layouts, title, asset_root, compress_images=compress_images)
+                spatial_docx_bytes(
+                    spatial_layouts,
+                    title,
+                    asset_root,
+                    compress_images=compress_images,
+                    fit_report=fit_report,
+                    strict_fit=strict_fit,
+                )
+            )
+            (stage / "book.layout.json").write_text(
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "profile": profile or "legacy",
+                        "strict_fit": strict_fit,
+                        "pages": fit_report,
+                        "overflow_pages": [p["page_index"] for p in fit_report if p["status"] == "overflow"],
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
             )
         else:
             if effective_page_breaks:
@@ -961,12 +1456,59 @@ def build_outputs(
                 page_numbers=page_numbers,
                 preserve_layout=preserve_layout,
                 compress_images=compress_images,
+                stitch_tables=is_academic,
             )
         write_markdown(
-            stage / "book.md", chunks, toc, title, page_breaks=effective_page_breaks, page_numbers=page_numbers
+            stage / "book.md",
+            chunks,
+            toc,
+            title,
+            page_breaks=effective_page_breaks,
+            page_numbers=page_numbers,
+            stitch_tables=is_academic,
         )
+        if is_academic:
+            pdf_sources: list[str] = sorted({p.source.pdf for p in pages if p.source is not None and p.source.pdf})
+            sources_meta: dict[str, object] = {}
+            for src_pdf in pdf_sources:
+                snap = verified_snapshots.get(src_pdf) if verified_snapshots else None
+                read_target = snap[0] if snap is not None else Path(src_pdf)
+                sources_meta[Path(src_pdf).name] = extract_pdf_academic_metadata(read_target)
+            (stage / "book.academic.json").write_text(
+                json.dumps({"profile": "academic", "sources": sources_meta}, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            eq_records: list[dict[str, object]] = []
+            for p_idx, pg in enumerate(pages, start=1):
+                for a in pg.assets:
+                    if a.label == "formula" and a.raw_text.strip():
+                        body_tex, eq_num = split_equation_number(a.raw_text.strip())
+                        rec = EquationRecord(
+                            id=f"eq_{p_idx:04d}_{len(eq_records)+1:03d}",
+                            page=p_idx,
+                            kind="digital_pdf" if a.source == "digital" else "display",
+                            script=classify_equation_script(body_tex),
+                            latex=a.raw_text.strip(),
+                            mathml=latex_to_mathml(a.raw_text.strip(), display=True),
+                            equation_number=eq_num,
+                            confidence=float(a.score),
+                            box=tuple(float(v) for v in a.box),
+                            crop_file=a.file,
+                        )
+                        eq_records.append(rec.to_dict())
+            (stage / "book.equations.json").write_text(
+                json.dumps({"count": len(eq_records), "equations": eq_records}, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
         write_jsonl(stage / "book.jsonl", pages)
         write_text(stage / "book.txt", pages, page_separator=page_separator)
+        if xlsx:
+            (stage / "book.xlsx").write_bytes(xlsx_bytes(xlsx_sheets_from_pages(pages)))
+        if figure_data:
+            figure_payload = build_figure_data(pages, pdf_snapshots=verified_snapshots)
+            (stage / "book.figures.json").write_text(
+                json.dumps(figure_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+            )
         staged_pdf = stage / "searchable.pdf"
         written = write_searchable_pdf(
             pages,
@@ -1029,15 +1571,25 @@ def build_outputs(
                         curr_artifact_digests[img_rel] = expected_img
 
         root_artifact_names = ["book.epub", "book.html", "book.md", "book.docx", "book.jsonl", "book.txt"]
+        if preserve_layout:
+            root_artifact_names.append("book.layout.json")
         if written:
             root_artifact_names.append("searchable.pdf")
+        if xlsx:
+            root_artifact_names.append("book.xlsx")
+        if figure_data:
+            root_artifact_names.append("book.figures.json")
+        if is_academic:
+            root_artifact_names.append("book.academic.json")
+            root_artifact_names.append("book.equations.json")
         for name in root_artifact_names:
             curr_artifact_digests[name] = _file_sha256(stage / name)
 
         manifest: dict[str, object] = {
-            "schema_version": SCHEMA_VERSION,
+            "schema_version": MANIFEST_SCHEMA_VERSION,
             "pages": [{"id": p.name, "source_name": p.source_name} for p in pages],
             "artifact_digests": dict(sorted(curr_artifact_digests.items())),
+            "table_review": table_review_entries(pages),
         }
         manifest["manifest_sha256"] = _manifest_payload_sha256(manifest)
         (stage / "manifest.json").write_text(
@@ -1106,11 +1658,13 @@ def build_outputs(
         out_dir / "book.jsonl",
         out_dir / "book.txt",
         manifest_path,
+        out_dir / "book.xlsx" if xlsx else None,
+        out_dir / "book.figures.json" if figure_data else None,
     )
 
 
 def load_pages(out_dir: str | Path) -> list[Page]:
-    """Load cached pages in manifest order, strictly validating schema v1 without probing source PDFs."""
+    """Load cached pages in manifest order without probing source PDFs (page v1/v2 migration)."""
     out = Path(out_dir)
     manifest_path = out / "manifest.json"
     try:

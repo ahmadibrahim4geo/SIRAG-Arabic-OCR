@@ -1,5 +1,29 @@
 # Changelog
 
+## [3.0.0](https://github.com/ahmadibrahim4geo/SIRAG-Arabic-OCR/compare/v2.0.0...v3.0.0) (2026-12-31)
+
+
+### Features
+
+* **Next-generation V6/S4 neural OCR bundle (8 embedded ONNX models, 157.1 MB total):**
+  * Refreshed primary Arabic reader (`models/v2.onnx`, `v6-s4-aligned_soup_v6_plus-fp16w`, 284-character alphabet) lowering real-book holdout Strict CER to **0.717%** (Exact Match **70.83%**, DER **0.0%**) and stress holdout CER to **5.002%** (Exact Match **54.75%**), alongside INT8 `models/v2-int8.onnx` and FP32 safetensors weights.
+  * Added dedicated `book/table_unet.onnx` (3.65 MB) table grid segmentation model with multi-page table stitching and native Excel (`.xlsx`) export.
+  * Optimized `book/layout.onnx` from 163.8 MB down to **82.4 MB** while preserving 20-class academic & heritage layout fidelity.
+  * Added 7-type mathematical & scientific equation recognition with 100% valid Word OMML & HTML MathML output, Word-to-PDF confidence repair, and camera perspective & book-spine dewarping.
+* **Major Arabic RTL Desktop GUI overhaul:**
+  * Master-Detail multi-file workspace: non-overflowing vertical file queue cards with live per-file status badges, independent per-file output folders (or optional merge), instant per-file Outputs, Text Preview (with live search & font zoom), and color-coded live Operation Logs.
+  * Automatic hardware detection (CPU model, logical cores, free RAM, ONNX accelerator) in the redesigned **«الإعدادات» (Settings)** dialog with persistent `QSettings`, smart-locked interdependent options, model selector (`v2` / `v2-int8`), Excel export toggle, and TTA max-accuracy mode.
+  * Added **«عن البرنامج» (About)** dialog with developer attribution (Ahmad Ibrahim) and direct links to Portfolio, GitHub, Hugging Face, and Project Page.
+  * 100% Arabic RTL splash screen (`splash.png`) and installer banners featuring the official SIRAG emblem and developer credit.
+* **Clean-upgrade Windows Setup Installer (`SIRAG-Arabic-OCR-Setup-3.0.0.exe`):** automatically detects and cleanly removes any previous installation from its roots before installing v3.0.0.
+* **Interactive GitHub Pages portal (`index.html`):** designed with TAFi Design Skill v0.2.4, cross-linked with GitHub Releases, README, and Hugging Face Model Hub.
+
+
+### Bug Fixes
+
+* **Quick image-to-text & clipboard paste (`Ctrl+V`):** fixed broken `analyze_page` and `load_models_from_paths` calls in GUI quick-image mode and ensured `.txt` artifacts are written and displayed in Outputs.
+
+
 ## [2.0.0](https://github.com/ahmadibrahim4geo/SIRAG-Arabic-OCR/compare/v0.1.2...v2.0.0) (2026-12-27)
 
 

@@ -20,6 +20,7 @@ import numpy as np
 from .._onnx import session
 from .geometry import Box, area, center, intersection_area
 from .table_rules import Rules, detect_rules, table_crop
+from .table_unet import TableBoundaryUNetONNX
 
 log = logging.getLogger(__name__)
 
@@ -55,7 +56,13 @@ class Table:
 
 
 class TableModel:
-    def __init__(self, model_path: str | Path, threads: int | None = None) -> None:
+    def __init__(
+        self,
+        model_path: str | Path,
+        threads: int | None = None,
+        *,
+        unet_path: str | Path | None = None,
+    ) -> None:
         self.session = session(model_path, threads)
         chars = self.session.get_modelmeta().custom_metadata_map["character"].splitlines()
         if "<td></td>" not in chars:
@@ -64,6 +71,24 @@ class TableModel:
             chars.remove("<td>")
         self.tokens = ["sos", *chars, "eos"]
         self.input = self.session.get_inputs()[0].name
+        self.unet: TableBoundaryUNetONNX | None = None
+        if unet_path is not None and Path(unet_path).is_file():
+            try:
+                self.unet = TableBoundaryUNetONNX(unet_path, threads=threads)
+            except Exception as exc:
+                log.warning("Failed to load optional TableBoundaryUNet (%s): %s", unet_path, exc)
+
+    @property
+    def has_unet(self) -> bool:
+        return self.unet is not None
+
+    def unet_cells(self, gray: np.ndarray, box: Sequence[float]) -> list[Cell]:
+        if self.unet is None:
+            return []
+        return [
+            Cell(box=cbox, row=r, col=c, rowspan=rs, colspan=cs)
+            for cbox, r, c, rs, cs in self.unet.cell_specs(gray, box)
+        ]
 
     def cells(self, gray: np.ndarray, box: Sequence[float]) -> list[Cell]:
         crop, x0, y0 = table_crop(gray, box)

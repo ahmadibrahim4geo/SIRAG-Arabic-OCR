@@ -23,6 +23,15 @@ _STACKED_FI_RE = re.compile(
 # Specific unambiguous desktop-publishing OCR artifacts
 _PROF_DOT_RE = re.compile(r"أ\s*٠\s*د\s*\.")
 _JUGHRAAFI_RE = re.compile(r"\b(ال)?جغرايف\b")
+# Word-to-PDF decomposed Lam-Alef ligatures (e.g. االسترشادي -> الاسترشادي, األعلى -> الأعلى, اإلصدار -> الإصدار)
+_BROKEN_LAM_ALEF_RE = re.compile(
+    r"(?<!\S)(و|ف|ب|ك|ل)?(?:(اال)(?=[\u0621-\u064A]{2})|(األ)|(اإل)|(اآل))"
+)
+_BROKEN_LIL_ALEF_RE = re.compile(r"(?<!\S)لال(?=ست|عت|خت|قت|شت|نت|بت|لت|كت|جت|مت|رت|طلا|صط)")
+# Inverted parentheses around academic years or Latin citations in BiDi Word PDFs: )2024( or )Smith, 2023(
+_INVERTED_CITE_PARENS_RE = re.compile(
+    r"\)([0-9٠-٩]{1,4}(?:\s*[-–/،,]\s*[0-9٠-٩]{1,4})?|[A-Za-z][A-Za-z0-9\s.,;&\-]{1,60}[0-9]{2,4}[a-z]?)\("
+)
 
 # Quranic symbols & marks we never corrupt when normalizing presentation forms
 _KEEP_CHARS = frozenset("ﷺﷻ۝۞﴾﴿")
@@ -55,11 +64,32 @@ def rescue_stacked_arabic_ocr_ligatures(text: str) -> str:
     return s
 
 
+def repair_word_pdf_lam_alef(text: str) -> str:
+    """Repair decomposed Word-to-PDF Lam-Alef sequences (اال->الا, األ->الأ, اإل->الإ, اآل->الآ)."""
+    if not text or not _ARABIC_LETTER_RE.search(text):
+        return text
+
+    def _repl(m: re.Match[str]) -> str:
+        pre = m.group(1) or ""
+        if m.group(2):
+            return f"{pre}الا"
+        if m.group(3):
+            return f"{pre}الأ"
+        if m.group(4):
+            return f"{pre}الإ"
+        return f"{pre}الآ"
+
+    s = _BROKEN_LAM_ALEF_RE.sub(_repl, text)
+    s = _BROKEN_LIL_ALEF_RE.sub("للا", s)
+    return s
+
+
 def clean_arabic_text(
     text: str,
     *,
     diacritics_mode: str = "preserve",
     rescue_ligatures: bool = True,
+    repair_lam_alef: bool = False,
 ) -> str:
     """Clean Arabic/bilingual OCR or digital-PDF text safely without altering real words.
 
@@ -75,6 +105,9 @@ def clean_arabic_text(
     if _ARABIC_LETTER_RE.search(s):
         if rescue_ligatures:
             s = rescue_stacked_arabic_ocr_ligatures(s)
+        if repair_lam_alef:
+            s = repair_word_pdf_lam_alef(s)
+        s = _INVERTED_CITE_PARENS_RE.sub(r"(\1)", s)
         s = _SPACE_BEFORE_PUNCT_RE.sub(r"\1", s)
         # Fix inverted Arabic guillemets »text« -> «text» when clearly swapped
         if "»" in s and "«" in s and s.find("»") < s.find("«") and s.count("»") == s.count("«"):

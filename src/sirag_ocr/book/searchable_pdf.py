@@ -139,7 +139,7 @@ def write_searchable_pdf(
       symlinks, directories, or special files).
     """
     if force:
-        if not any(p.source is not None for p in pages):
+        if not any(p.source is not None or p.image_path for p in pages):
             return 0
     elif not any(p.source is not None and not p.source.has_text for p in pages):
         return 0
@@ -178,6 +178,40 @@ def write_searchable_pdf(
         for page in pages:
             src = page.source
             if src is None:
+                if force and page.image_path:
+                    from .image_preprocess import open_image_safe, preprocess_standalone_image
+
+                    opened, _ = open_image_safe(page.image_path)
+                    prepped, _ = preprocess_standalone_image(opened)
+                    if prepped.mode == "RGBA" or prepped.mode not in ("L", "RGB"):
+                        prepped = prepped.convert("RGB")
+                    scale = 200.0 / 72.0
+                    width_pt = float(prepped.width) / scale
+                    height_pt = float(prepped.height) / scale
+                    colorspace = Name.DeviceGray if prepped.mode == "L" else Name.DeviceRGB
+                    dst_page = out.add_blank_page(page_size=(width_pt, height_pt))
+                    buf = io.BytesIO()
+                    prepped.save(buf, format="JPEG", quality=90, optimize=True)
+                    im_stream = out.make_stream(
+                        buf.getvalue(),
+                        Type=Name.XObject,
+                        Subtype=Name.Image,
+                        ColorSpace=colorspace,
+                        BitsPerComponent=8,
+                        Width=prepped.width,
+                        Height=prepped.height,
+                        Filter=Name.DCTDecode,
+                    )
+                    dst_page.Resources = Dictionary(XObject=Dictionary(Im=im_stream))
+                    dst_page.Contents = out.make_stream(
+                        f"q {width_pt:g} 0 0 {height_pt:g} 0 0 cm /Im Do Q\n".encode()
+                    )
+                    pdf_page = out.pages[-1]
+                    vb = _visible_box(pdf_page)
+                    runs = [(box, text) for box, _full, text in _runs_with_full_boxes(page, scale)]
+                    if runs:
+                        font = _add_text_layer(out, pdf_page, runs, vb, page.rotation, font, pdf_rotation=0)
+                    written += 1
                 continue
             cached = resolved_snaps.get(src.pdf)
             if cached is None and _verified_snapshots is not None and src.pdf in _verified_snapshots:

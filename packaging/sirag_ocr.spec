@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller spec for building the SIRAG Arabic OCR v2.0.0 (--onedir) application bundle for Inno Setup."""
+"""PyInstaller spec for building the SIRAG Arabic OCR v3.0.0 (--onedir) application bundle for Inno Setup."""
 
 from pathlib import Path
 from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_dynamic_libs, collect_submodules
@@ -33,17 +33,32 @@ hiddenimports = [
     "sirag_ocr",
     "sirag_ocr.cli",
     "sirag_ocr.gui",
+    "sirag_ocr.hardware",
     "sirag_ocr.ocr",
     "sirag_ocr.bundled",
+    "sirag_ocr.review",
+    "sirag_ocr.book.academic",
+    "sirag_ocr.book.confidence_repair",
     "sirag_ocr.book.convert",
+    "sirag_ocr.book.digital_equations",
+    "sirag_ocr.book.digital_figures",
+    "sirag_ocr.book.digital_tables",
+    "sirag_ocr.book.equations",
     "sirag_ocr.book.searchable_pdf",
     "sirag_ocr.book.export",
     "sirag_ocr.book.epub",
     "sirag_ocr.book.render",
     "sirag_ocr.book.layout_fidelity",
     "sirag_ocr.book.spatial_layout",
+    "sirag_ocr.book.table_unet",
     "sirag_ocr.book.hybrid_digital",
     "sirag_ocr.book.arabic_post",
+    "sirag_ocr.book.image_preprocess",
+    "sirag_ocr.book.table_unet",
+    "sirag_ocr.book.academic",
+    "sirag_ocr.book.equations",
+    "sirag_ocr.book.digital_equations",
+    "sirag_ocr.book.confidence_repair",
     "pyclipper",
     "fontTools.ttLib",
     "fontTools.subset",
@@ -163,9 +178,7 @@ splash = Splash(
     str(splash_file),
     binaries=a.binaries,
     datas=a.datas,
-    text_pos=(34, 272),
-    text_size=10,
-    text_color="#E7B94B",
+    text_pos=None,
     minify_script=True,
     always_on_top=False,
 )

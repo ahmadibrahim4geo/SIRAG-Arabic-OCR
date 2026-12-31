@@ -16,9 +16,11 @@ MAX_HEIGHT = 0.92  # a footnote line is at most this tall, relative to body/shar
 
 
 def separator_rules(gray: np.ndarray, min_frac: float = 0.08, max_frac: float = 0.5) -> list[tuple[int, int, float]]:
-    """Thin dark horizontal runs in the lower 60% of the page -> [(x0, x1, y)]."""
+    """Thin dark or medium-grey horizontal runs in the lower 60% of the page -> [(x0, x1, y)]."""
     height, width = gray.shape
-    dark = gray < 128
+    paper = float(np.percentile(gray, 85)) if gray.size else 255.0
+    thresh = min(198.0, max(128.0, paper - 36.0))
+    dark = gray < thresh
     out = []
     y = int(height * 0.4)
     while y < height - 2:

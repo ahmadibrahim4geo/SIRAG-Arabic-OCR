@@ -31,6 +31,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("-o", "--out", type=Path, help="output folder for books (default: next to the first input)")
     parser.add_argument("--pages", help="PDF pages to convert, e.g. 1-20,25 (default: all)")
     parser.add_argument("--page", action="store_true", help="treat images as whole pages, not single lines")
+    parser.add_argument("--line", action="store_true", help="force single-line OCR mode for cropped line images")
     parser.add_argument("--title", help="book title in the EPUB/DOCX (default: file name)")
     parser.add_argument(
         "--version",
@@ -54,9 +55,42 @@ def main(argv: list[str] | None = None) -> int:
         help="books: preserve 2-column pages, bilingual glossary tables, figure flow, and page boundaries",
     )
     parser.add_argument(
+        "--profile",
+        choices=("strict", "reflow", "visual", "academic"),
+        default=None,
+        help=(
+            "books: layout profile. strict = 1:1 spatial pages, hybrid digital text, explicit failure on overflow; "
+            "reflow = classic flowing layout; visual = page-preserving spatial layout; academic = researcher mode "
+            "(cross-page paragraph stitching with [ص N] citations, hanging-indent bibliography, multi-page table "
+            "stitching, and PDF bookmarks/DOIs in book.academic.json)."
+        ),
+    )
+    parser.add_argument(
+        "--checkpoint-dir",
+        type=Path,
+        default=None,
+        help=(
+            "books: durable per-page checkpoint directory (outside the source). Re-running the same "
+            "command after Ctrl+C or failure resumes completed pages and publishes atomically."
+        ),
+    )
+    parser.add_argument(
         "--compress-images",
         action="store_true",
         help="books: compress photographic figures as JPEG inside DOCX and EPUB to reduce file size",
+    )
+    parser.add_argument(
+        "--xlsx",
+        action="store_true",
+        help="books: also export every table as an optional Excel workbook (book.xlsx)",
+    )
+    parser.add_argument(
+        "--figure-data",
+        action="store_true",
+        help=(
+            "books: write an optional independent book.figures.json side-car with explicitly visible "
+            "figure/chart numbers and labels (never inferred; does not alter the document)"
+        ),
     )
     parser.add_argument(
         "--force-searchable-pdf",
@@ -93,7 +127,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("-V", action="version", version=f"SIRAG Arabic OCR {__version__}")
     args = parser.parse_args(argv)
 
-    is_book = args.page or any(Path(p).suffix.lower() == ".pdf" for p in args.inputs)
+    if args.line:
+        is_book = False
+    elif args.page or any(Path(p).suffix.lower() == ".pdf" for p in args.inputs):
+        is_book = True
+    else:
+        # Auto-detect full-page / screenshot / phone-photo images vs single cropped text lines.
+        from .book.image_preprocess import looks_like_single_line
+
+        is_book = any(
+            Path(p).is_file() and not looks_like_single_line(p) for p in args.inputs
+        )
     if is_book:
         return _book(args)
     ocr = _load_line_reader(args)
@@ -145,22 +189,39 @@ def _book(args: argparse.Namespace) -> int:
     def progress(k: int, page) -> None:
         print(f"\rpage {k + 1}: {page.name}", end="", file=sys.stderr, flush=True)
 
-    result = convert(
-        args.inputs,
-        out,
-        pages=pages,
-        title=args.title,
-        model_paths=model_paths,
-        workers=max(1, args.workers),
-        page_breaks=args.page_breaks,
-        page_separator=args.page_separator,
-        preserve_layout=args.preserve_layout,
-        compress_images=args.compress_images,
-        force_searchable_pdf=args.force_searchable_pdf,
-        hybrid_digital=args.hybrid_digital,
-        diacritics_mode=args.diacritics,
-        progress=progress,
-    )
+    from .book.convert import ConversionCancelled
+
+    try:
+        result = convert(
+            args.inputs,
+            out,
+            pages=pages,
+            title=args.title,
+            model_paths=model_paths,
+            workers=max(1, args.workers),
+            page_breaks=args.page_breaks,
+            page_separator=args.page_separator,
+            preserve_layout=args.preserve_layout,
+            compress_images=args.compress_images,
+            force_searchable_pdf=args.force_searchable_pdf,
+            hybrid_digital=args.hybrid_digital,
+            diacritics_mode=args.diacritics,
+            profile=args.profile,
+            progress=progress,
+            checkpoint_dir=args.checkpoint_dir,
+            xlsx=args.xlsx,
+            figure_data=args.figure_data,
+        )
+    except (KeyboardInterrupt, ConversionCancelled):
+        print(file=sys.stderr)
+        if args.checkpoint_dir is not None:
+            print(
+                f"interrupted; completed pages are saved in {args.checkpoint_dir} — rerun the same command to resume",
+                file=sys.stderr,
+            )
+        else:
+            print("interrupted; no files were published", file=sys.stderr)
+        return 130
     print(file=sys.stderr)
     print(result.epub)
     print(result.docx)
@@ -169,6 +230,10 @@ def _book(args: argparse.Namespace) -> int:
     print(result.jsonl)
     if result.searchable_pdf:
         print(result.searchable_pdf)
+    if result.xlsx:
+        print(result.xlsx)
+    if result.figure_data:
+        print(result.figure_data)
     return 0
 
 

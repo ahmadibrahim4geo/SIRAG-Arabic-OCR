@@ -15,25 +15,30 @@ page numbers stay 1-to-1 with the original book.
 from __future__ import annotations
 
 import io
+import logging
 import math
+import re
 import zipfile
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from functools import lru_cache
 from html import escape
 from pathlib import Path
 from urllib.parse import quote, unquote
 from xml.sax.saxutils import escape as xml_escape
 
-from PIL import Image
+from PIL import Image, ImageFont
 
 from .arabic_post import clean_arabic_text
 from .export import grid as table_grid
 from .geometry import contains_center, line_height
 from .layout_fidelity import (
+    IMAGE_MIME_BY_EXT,
     _script_counts,
     _split_into_page_halves,
     _split_merged_bilingual,
+    detect_image_format,
     is_vertical_edge_noise,
     looks_like_seealso_cue,
     looks_like_subheading_cue,
@@ -42,6 +47,9 @@ from .layout_fidelity import (
 )
 from .page import Asset, Line, Page
 from .roles import OUT_OF_FLOW, Role
+from .table_export import bidi_runs, docx_table_xml, html_table, table_from_block
+
+logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------- Data model
 
@@ -62,6 +70,7 @@ class FlowBlock:
     caption: str = ""
     anchor: str = ""
     raw_lines: int = 1
+    table_grid: dict | None = None
 
 
 @dataclass
@@ -92,6 +101,10 @@ class PageLayout:
     height: float
     bands: list[Band]
     headings: list[tuple[str, str]] = field(default_factory=list)  # (anchor, text)
+    page_width_pt: float | None = None  # real PDF page width in points (A39)
+    page_height_pt: float | None = None  # real PDF page height in points
+    rotation: int = 0
+    crop_box: tuple[float, float, float, float] | None = None
 
 
 # ---------------------------------------------------------------- Bilingual glossary (preserving 2 sides)
@@ -366,7 +379,7 @@ def _group_lane_items(
 
     def _make_asset_block(a: Asset, cap_ids: list[int], ubox: tuple[float, float, float, float]) -> FlowBlock:
         caption = clean_arabic_text(" ".join(lines[i].text.strip() for i in cap_ids if lines[i].text.strip()))
-        if a.label == "table" and any(c.strip() for row in a.cells for c in row):
+        if a.label == "table" and (a.table_grid or any(c.strip() for row in a.cells for c in row)):
             spans = [[(int(s[0]), int(s[1])) for s in row] for row in a.spans] if a.spans else []
             return FlowBlock(
                 kind="table",
@@ -377,6 +390,7 @@ def _group_lane_items(
                 spans=spans,
                 caption=caption,
                 raw_lines=max(1, len(a.cells)),
+                table_grid=a.table_grid,
             )
         if a.label == "ornament":
             return FlowBlock(
@@ -612,11 +626,24 @@ def _group_lane_items(
     return blocks
 
 
+def _source_geometry_fields(page: Page) -> dict:
+    src = page.source
+    if src is None:
+        return {}
+    return {
+        "page_width_pt": src.width_pt,
+        "page_height_pt": src.height_pt,
+        "rotation": src.rotation,
+        "crop_box": src.crop_box,
+    }
+
+
 def analyze_page_layout(page: Page, page_index: int, anchor_counter: list[int]) -> PageLayout:
     """Decompose a single analyzed ``Page`` into exact spatial bands."""
     w = float(page.width or 1556)
     h = float(page.height or 2200)
     page_headings: list[tuple[str, str]] = []
+    geom_fields = _source_geometry_fields(page)
 
     glossary = detect_glossary_band(page)
     if glossary is not None:
@@ -627,6 +654,7 @@ def analyze_page_layout(page: Page, page_index: int, anchor_counter: list[int]) 
             height=h,
             bands=[glossary],
             headings=page_headings,
+            **geom_fields,
         )
 
     lines = page.lines
@@ -699,6 +727,7 @@ def analyze_page_layout(page: Page, page_index: int, anchor_counter: list[int]) 
             height=h,
             bands=[FullBand(blocks)] if blocks else [],
             headings=page_headings,
+            **geom_fields,
         )
 
     # Classify lines and assets into FULL (crossing gutter), RIGHT (>= gutter), LEFT (< gutter)
@@ -775,6 +804,7 @@ def analyze_page_layout(page: Page, page_index: int, anchor_counter: list[int]) 
         height=h,
         bands=bands,
         headings=page_headings,
+        **geom_fields,
     )
 
 
@@ -812,6 +842,7 @@ SPATIAL_CSS = (
     " pre{direction:ltr;text-align:left;background:#f4f4f4;padding:.4em;white-space:pre-wrap;font-size:.85em}"
     " table.data-tbl{border-collapse:collapse;width:100%;margin:.4em 0;font-size:.92em}"
     " table.data-tbl td{border:1px solid #9ca3af;padding:.25em .45em;text-align:center}"
+    " table.data-tbl td.needs-review{outline:1px dashed #b45309;outline-offset:-3px}"
     " table.glossary-4col{border-collapse:collapse;width:100%;font-size:.82em;line-height:1.3}"
     " table.glossary-4col td{padding:2px 6px;border-bottom:1px solid #f1f5f9;vertical-align:top}"
     " table.glossary-4col td.ar{text-align:right;width:24%}"
@@ -856,7 +887,10 @@ def _block_to_html(b: FlowBlock) -> str:
         href = escape(quote(b.src, safe="/._-~"), quote=True)
         cap = f"<figcaption>{escape(b.caption)}</figcaption>" if b.caption else ""
         return f'<figure><img src="{href}" alt="{escape(b.caption)}"/>{cap}</figure>'
-    if b.kind == "table" and b.rows:
+    if b.kind == "table" and (b.rows or b.table_grid):
+        model = table_from_block(b)
+        if model is not None:
+            return html_table(model, css_class="data-tbl", caption=b.caption)
         cap = f"<caption>{escape(b.caption)}</caption>" if b.caption else ""
         rows_html = []
         for r_idx, row in enumerate(b.rows):
@@ -938,9 +972,196 @@ PRINT_W_DXA = PAGE_W_DXA - 2 * MAR_LR_DXA  # 10546 dxa = 7.32"
 PRINT_H_DXA = PAGE_H_DXA - 2 * MAR_TB_DXA  # 15718 dxa = 10.91"
 PRINT_W_PT = PRINT_W_DXA / 20.0  # 527.3 pt
 PRINT_H_PT = PRINT_H_DXA / 20.0  # 785.9 pt
-BUDGET_H_PT = 635.0  # Safe 1-page vertical budget leaving room for citation footer & Word Arabic wrapping
+BUDGET_H_PT = 635.0  # Legacy fixed budget retained for compatibility; fit is now measured from font metrics
 PRINT_W_EMU = int(PRINT_W_DXA * 635)  # 1 dxa = 635 EMU
 PRINT_H_EMU = int(PRINT_H_DXA * 635)
+
+
+def _page_geometry(pl: PageLayout) -> dict:
+    """Derive Word page/content geometry from each source PDF page (A39), defaulting to A4."""
+    width_pt = float(pl.page_width_pt) if pl.page_width_pt and pl.page_width_pt > 0 else PAGE_W_DXA / 20.0
+    height_pt = float(pl.page_height_pt) if pl.page_height_pt and pl.page_height_pt > 0 else PAGE_H_DXA / 20.0
+    page_w_dxa = max(1200, int(round(width_pt * 20)))
+    page_h_dxa = max(1200, int(round(height_pt * 20)))
+    mar_lr = min(MAR_LR_DXA, max(240, page_w_dxa // 12))
+    mar_tb = min(MAR_TB_DXA, max(240, page_h_dxa // 16))
+    print_w_dxa = max(1200, page_w_dxa - 2 * mar_lr)
+    print_h_dxa = max(1200, page_h_dxa - 2 * mar_tb)
+    return {
+        "page_width_pt": width_pt,
+        "page_height_pt": height_pt,
+        "page_w_dxa": page_w_dxa,
+        "page_h_dxa": page_h_dxa,
+        "mar_lr_dxa": mar_lr,
+        "mar_tb_dxa": mar_tb,
+        "print_w_dxa": print_w_dxa,
+        "print_h_dxa": print_h_dxa,
+        "print_h_pt": print_h_dxa / 20.0,
+        "print_w_emu": int(print_w_dxa * 635),
+        "print_h_emu": int(print_h_dxa * 635),
+    }
+
+
+def _sect_pr_xml(geom: dict) -> str:
+    orient = ' w:orient="landscape"' if geom["page_w_dxa"] > geom["page_h_dxa"] else ""
+    return (
+        f'<w:sectPr><w:pgSz w:w="{geom["page_w_dxa"]}" w:h="{geom["page_h_dxa"]}"{orient}/>'
+        f'<w:pgMar w:top="{geom["mar_tb_dxa"]}" w:right="{geom["mar_lr_dxa"]}" '
+        f'w:bottom="{geom["mar_tb_dxa"]}" w:left="{geom["mar_lr_dxa"]}" '
+        'w:header="360" w:footer="360" w:gutter="0"/><w:bidi/></w:sectPr>'
+    )
+
+# Measured-layout fit parameters (A41): available height is derived from the real printable
+# page height minus a small safety margin and an optional citation-footer reserve. Instead of a
+# fixed 635 pt budget, each candidate scale is measured with real font advances/line metrics
+# (Traditional Arabic / Times New Roman via FreeType) and the largest scale that fits is chosen.
+LAYOUT_SAFETY_PT = 6.0
+FOOTER_RESERVE_PT = 16.0
+MIN_LAYOUT_SCALE = 0.72
+LAYOUT_SCALE_STEP = 0.02
+MIN_FONT_CS_PT = 8.0
+MIN_FONT_LATIN_PT = 7.0
+
+_ARABIC_DIACRITICS_RE = re.compile("[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640]")
+_MEASURE_FONT_PATHS: dict[bool, tuple[str, ...]] = {
+    True: (
+        r"C:\Windows\Fonts\trado.ttf",
+        r"C:\Windows\Fonts\tradbdo.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    ),
+    False: (
+        r"C:\Windows\Fonts\times.ttf",
+        r"C:\Windows\Fonts\timesbd.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    ),
+}
+
+
+class LayoutOverflowError(RuntimeError):
+    """Raised in ``strict_fit`` mode when a page cannot fit even at the minimum readable scale."""
+
+
+@lru_cache(maxsize=4)
+def _measure_font(cs: bool) -> ImageFont.FreeTypeFont | None:
+    for candidate in _MEASURE_FONT_PATHS[cs]:
+        if Path(candidate).is_file():
+            try:
+                return ImageFont.truetype(candidate, 100)
+            except Exception:
+                continue
+    return None
+
+
+@lru_cache(maxsize=8)
+def _natural_line_factor(cs: bool) -> float:
+    font = _measure_font(cs)
+    if font is not None:
+        try:
+            ascent, descent = font.getmetrics()
+            if ascent + descent > 0:
+                return max(1.05, min(1.75, (ascent + descent) / 100.0))
+        except Exception:
+            pass
+    return 1.50 if cs else 1.15
+
+
+@lru_cache(maxsize=8192)
+def _advance_units(ch: str, cs: bool) -> float:
+    font = _measure_font(cs)
+    if font is not None:
+        try:
+            return float(font.getlength(ch))
+        except Exception:
+            pass
+    if ch.isspace():
+        return 25.0
+    return 50.0 if cs else 40.0
+
+
+def _is_arabic_char(ch: str) -> bool:
+    o = ord(ch)
+    return (
+        0x0600 <= o <= 0x06FF
+        or 0x0750 <= o <= 0x077F
+        or 0x08A0 <= o <= 0x08FF
+        or 0xFB50 <= o <= 0xFDFF
+        or 0xFE70 <= o <= 0xFEFF
+    )
+
+
+def _text_width_pt(text: str, font_cs_pt: float, font_la_pt: float) -> float:
+    plain = _ARABIC_DIACRITICS_RE.sub("", text or "")
+    total = 0.0
+    for ch in plain:
+        if ch.isspace():
+            total += _advance_units(" ", False) / 100.0 * font_la_pt
+        elif _is_arabic_char(ch):
+            total += _advance_units(ch, True) / 100.0 * font_cs_pt
+        else:
+            total += _advance_units(ch, False) / 100.0 * font_la_pt
+    return total
+
+
+def _wrapped_line_count(
+    text: str,
+    width_pt: float,
+    font_cs_pt: float,
+    font_la_pt: float,
+    *,
+    min_lines: int = 1,
+) -> int:
+    safe_width = max(24.0, width_pt)
+    lines = 0
+    for para in (text or "").split("\n"):
+        words = para.split()
+        if not words:
+            lines += 1
+            continue
+        space_w = _text_width_pt(" ", font_cs_pt, font_la_pt)
+        cur = 0.0
+        n = 1
+        for word in words:
+            ww = _text_width_pt(word, font_cs_pt, font_la_pt)
+            if ww > safe_width:
+                if cur > 0.0:
+                    n += 1
+                    cur = 0.0
+                extra = math.ceil(ww / safe_width) - 1
+                n += extra
+                cur = ww - extra * safe_width
+                continue
+            if cur == 0.0:
+                cur = ww
+            elif cur + space_w + ww <= safe_width:
+                cur += space_w + ww
+            else:
+                n += 1
+                cur = ww
+        lines += n
+    return max(min_lines, lines)
+
+
+def _line_height_pt(text: str, font_cs_pt: float, font_la_pt: float, line_val: int) -> float:
+    asc = _natural_line_factor(True) * font_cs_pt if any(_is_arabic_char(ch) for ch in (text or "")) else 0.0
+    desc = _natural_line_factor(False) * font_la_pt
+    return max(asc, desc) * max(100, line_val) / 240.0
+
+
+def _paragraph_height_pt(
+    text: str,
+    width_pt: float,
+    sz_cs: int,
+    sz_la: int,
+    line_val: int,
+    before: int = 0,
+    after: int = 0,
+    *,
+    min_lines: int = 1,
+) -> float:
+    font_cs_pt = sz_cs / 2.0
+    font_la_pt = sz_la / 2.0
+    n = _wrapped_line_count(text, width_pt, font_cs_pt, font_la_pt, min_lines=min_lines)
+    return n * _line_height_pt(text, font_cs_pt, font_la_pt, line_val) + (before + after) / 20.0
 
 GUTTER_DXA = 340
 COL_W_DXA = (PRINT_W_DXA - GUTTER_DXA) // 2  # 5103 dxa each (~3.54")
@@ -989,14 +1210,9 @@ def _runs_sized(
 
     if not rtl:
         return run(text, False)
-    out, pos = [], 0
-    for m in latin_re.finditer(text):
-        if m.start() > pos:
-            out.append(run(text[pos : m.start()], True))
-        out.append(run(m.group(), False))
-        pos = m.end()
-    if pos < len(text):
-        out.append(run(text[pos:], True))
+    out = []
+    for segment, is_ltr in bidi_runs(text):
+        out.append(run(segment, not is_ltr))
     return "".join(out)
 
 
@@ -1034,6 +1250,9 @@ def _figure_emu(
     page_h: float,
     container_w_emu: int,
     scale: float,
+    *,
+    print_w_emu: int = PRINT_W_EMU,
+    print_h_emu: int = PRINT_H_EMU,
 ) -> tuple[int, int]:
     """Size a figure proportionally to its exact original share of the page, scaled by per-page fit factor."""
     box_w = max(1.0, b.box[2] - b.box[0])
@@ -1042,8 +1261,8 @@ def _figure_emu(
     h_frac = min(1.0, box_h / max(1.0, page_h))
 
     # Target width from original proportion (capped to container width)
-    target_w = min(container_w_emu, int(w_frac * PRINT_W_EMU * 1.04))
-    target_h_cap = int(h_frac * PRINT_H_EMU * 0.92)
+    target_w = min(container_w_emu, int(w_frac * print_w_emu * 1.04))
+    target_h_cap = int(h_frac * print_h_emu * 0.92)
     aspect = img_px[1] / max(1.0, img_px[0])
 
     cx = max(1, target_w)
@@ -1077,76 +1296,341 @@ def _drawing_para(rel: str, doc_id: int, cx: int, cy: int, alt: str) -> str:
     )
 
 
-def _estimate_block_height_pt(
-    b: FlowBlock,
-    col_w_pt: float,
-    col_w_emu: int,
+def _lines_height_pt(text: str, n_lines: int, sz_cs: int, sz_la: int, line_val: int, after: int = 0) -> float:
+    return n_lines * _line_height_pt(text, sz_cs / 2.0, sz_la / 2.0, line_val) + after / 20.0
+
+
+def _estimate_table_height_pt(b: FlowBlock, total_dxa: int, sz_cs: int, sz_la: int) -> float:
+    model = table_from_block(b)
+    if model is not None:
+        total = 0.0
+        if len(model.col_widths) == model.cols and all(w > 0 for w in model.col_widths):
+            raw_w = [float(w) for w in model.col_widths]
+        else:
+            raw_w = [1.0] * model.cols
+        scale = max(1, int(total_dxa)) / max(1e-9, sum(raw_w))
+        col_ws = [w * scale for w in raw_w]
+        for r in range(model.rows):
+            row_h = 0.0
+            for cell in model.cells:
+                if cell.row != r:
+                    continue
+                c1 = min(model.cols, cell.col + cell.colspan)
+                cell_w = max(18.0, sum(col_ws[cell.col:c1]) / 20.0 - 5.0)
+                lines = _wrapped_line_count(cell.text or "", cell_w, sz_cs / 2.0, sz_la / 2.0)
+                row_h = max(row_h, _lines_height_pt(cell.text or "", lines, sz_cs, sz_la, 225, after=10))
+            total += row_h + 2.8
+        return total
+    full = table_grid(b.rows, b.spans)
+    if not full:
+        return 0.0
+    ncols = max((len(r) for r in full), default=1)
+    col_w = max(360, total_dxa // ncols)
+    total = 0.0
+    for row in full:
+        row_h = 0.0
+        c = 0
+        while c < len(row):
+            slot = row[c]
+            n = 1
+            while c + n < len(row) and row[c + n].cell == slot.cell:
+                n += 1
+            if slot.top:
+                cell_w = max(18.0, col_w * n / 20.0 - 5.0)
+                lines = _wrapped_line_count(slot.text or "", cell_w, sz_cs / 2.0, sz_la / 2.0)
+                row_h = max(row_h, _lines_height_pt(slot.text or "", lines, sz_cs, sz_la, 225, after=10))
+            c += n
+        total += row_h + 2.8  # tblCellMar top+bottom 28 twips each
+    return total
+
+
+def _estimate_blocks_height_pt(
+    blocks: Sequence[FlowBlock],
+    *,
+    container_w_dxa: int,
+    container_w_emu: int,
     page_w: float,
     page_h: float,
-    font_cs_pt: float,
-    line_mult: float,
+    sz_cs: int,
+    sz_la: int,
+    line_val: int,
+    after_val: int,
+    img_scale: float,
     img_sizes: dict[str, tuple[int, int]],
+    print_w_emu: int = PRINT_W_EMU,
+    print_h_emu: int = PRINT_H_EMU,
 ) -> float:
-    # Conservative Arabic/Latin character width so Word line wrapping never overflows 1-page budget
-    chars_per_line = max(12.0, col_w_pt / max(3.8, font_cs_pt * 0.42))
-    if b.kind == "heading":
-        n = max(b.raw_lines, math.ceil(len(b.text) / max(10.0, chars_per_line * 0.85)))
-        return n * (font_cs_pt * 1.15 * line_mult) + 7.0
-    if b.kind in ("paragraph", "matn", "marginalia", "note"):
-        n = max(b.raw_lines, math.ceil(len(b.text) / chars_per_line))
-        return n * (font_cs_pt * 1.06 * line_mult) + 4.0
-    if b.kind == "couplet":
-        return font_cs_pt * line_mult + 3.0
-    if b.kind == "code":
-        return max(1, b.raw_lines) * (font_cs_pt * 0.95) + 4.0
-    if b.kind == "figure":
-        px = img_sizes.get(b.src, (600, 400))
-        _, cy = _figure_emu(b, px, page_w, page_h, col_w_emu, 1.0)
-        img_pt = cy / 12700.0
-        cap_pt = 0.0
-        if b.caption:
-            cap_lines = max(1, math.ceil(len(b.caption) / (chars_per_line * 1.1)))
-            cap_pt = cap_lines * (font_cs_pt * 0.85 * 1.05) + 3.0
-        return img_pt + cap_pt + 5.0
-    if b.kind == "ornament":
-        return 18.0
-    if b.kind == "table":
-        return max(1, len(b.rows)) * (font_cs_pt * 1.35) + 12.0
-    return 0.0
+    width_pt = container_w_dxa / 20.0
+    total = 0.0
+    for b in blocks:
+        if b.kind == "heading":
+            total += _paragraph_height_pt(
+                b.text, width_pt, min(38, sz_cs + 3), min(28, sz_la + 2), line_val, 60, 30
+            )
+        elif b.kind == "matn":
+            total += _paragraph_height_pt(
+                b.text, max(30.0, width_pt - 20.0), sz_cs + 1, sz_la, line_val, 40, after_val
+            )
+        elif b.kind == "paragraph":
+            total += _paragraph_height_pt(b.text, width_pt, sz_cs, sz_la, line_val, 0, after_val)
+        elif b.kind == "couplet":
+            r_txt = b.parts[0] if b.parts else ""
+            l_txt = b.parts[1] if len(b.parts) > 1 else ""
+            hw = width_pt / 2.0
+            total += max(
+                _paragraph_height_pt(r_txt, hw, sz_cs, sz_la, line_val, 0, 10),
+                _paragraph_height_pt(l_txt, hw, sz_cs, sz_la, line_val, 0, 10),
+            )
+        elif b.kind == "marginalia":
+            total += _paragraph_height_pt(
+                b.text,
+                max(30.0, width_pt - 8.0),
+                max(16, sz_cs - 3),
+                max(14, sz_la - 2),
+                line_val,
+                0,
+                after_val,
+            )
+        elif b.kind == "note":
+            total += _paragraph_height_pt(
+                b.text, width_pt, max(16, sz_cs - 4), max(14, sz_la - 2), line_val, 0, 20
+            )
+        elif b.kind == "code":
+            for line_txt in b.text.split("\n"):
+                total += _paragraph_height_pt(
+                    line_txt, width_pt, max(16, sz_cs - 4), max(14, sz_la - 2), 220, 0, 0
+                )
+        elif b.kind == "table" and (b.rows or b.table_grid):
+            if b.caption:
+                total += _paragraph_height_pt(
+                    b.caption, width_pt, max(16, sz_cs - 3), max(14, sz_la - 2), 220, 0, 20
+                )
+            total += _estimate_table_height_pt(b, container_w_dxa, max(16, sz_cs - 2), max(14, sz_la - 2))
+        elif b.kind in ("figure", "ornament"):
+            px = img_sizes.get(b.src, (600, 400))
+            if b.kind == "ornament":
+                cy = min(int(0.4 * 914400), int(px[1] * 4572))
+            else:
+                _, cy = _figure_emu(
+                    b,
+                    px,
+                    page_w,
+                    page_h,
+                    container_w_emu,
+                    img_scale,
+                    print_w_emu=print_w_emu,
+                    print_h_emu=print_h_emu,
+                )
+            total += cy / 12700.0 + 2.0  # drawing paragraph before/after 20 twips
+            if b.caption:
+                total += _paragraph_height_pt(
+                    b.caption, width_pt, max(16, sz_cs - 4), max(14, sz_la - 3), 215, 10, 35
+                )
+    return total
 
 
 def _estimate_page_height_pt(
     pl: PageLayout,
-    font_cs_pt: float,
-    line_mult: float,
+    sz_cs: int,
+    sz_la: int,
+    line_val: int,
+    after_val: int,
+    img_scale: float,
     img_sizes: dict[str, tuple[int, int]],
+    *,
+    available_pt: float = PRINT_H_PT,
+    container_w_dxa: int = PRINT_W_DXA,
+    container_w_emu: int = PRINT_W_EMU,
+    print_h_emu: int = PRINT_H_EMU,
 ) -> float:
     total = 0.0
+    col_w_dxa = max(1200, (container_w_dxa - GUTTER_DXA) // 2)
+    col_w_emu = int(col_w_dxa * 635)
     for band in pl.bands:
         if isinstance(band, GlossaryBand):
-            n_rows = max(len(band.right_rows), len(band.left_rows)) if band.left_rows else len(band.right_rows)
-            return n_rows * 14.5 + 10.0
-        if isinstance(band, FullBand):
-            total += sum(
-                _estimate_block_height_pt(
-                    b, PRINT_W_PT, PRINT_W_EMU, pl.width, pl.height, font_cs_pt, line_mult, img_sizes
-                )
-                for b in band.blocks
+            total += _glossary_plan(band, available_pt, total_dxa=container_w_dxa)["height_pt"]
+        elif isinstance(band, FullBand):
+            total += _estimate_blocks_height_pt(
+                band.blocks,
+                container_w_dxa=container_w_dxa,
+                container_w_emu=container_w_emu,
+                page_w=pl.width,
+                page_h=pl.height,
+                sz_cs=sz_cs,
+                sz_la=sz_la,
+                line_val=line_val,
+                after_val=after_val,
+                img_scale=img_scale,
+                img_sizes=img_sizes,
+                print_w_emu=container_w_emu,
+                print_h_emu=print_h_emu,
             )
         else:
-            rh = sum(
-                _estimate_block_height_pt(b, COL_W_PT, COL_W_EMU, pl.width, pl.height, font_cs_pt, line_mult, img_sizes)
-                for b in band.right
+            rh = _estimate_blocks_height_pt(
+                band.right,
+                container_w_dxa=col_w_dxa,
+                container_w_emu=col_w_emu,
+                page_w=pl.width,
+                page_h=pl.height,
+                sz_cs=sz_cs,
+                sz_la=sz_la,
+                line_val=line_val,
+                after_val=after_val,
+                img_scale=img_scale,
+                img_sizes=img_sizes,
+                print_w_emu=col_w_emu,
+                print_h_emu=print_h_emu,
             )
-            lh = sum(
-                _estimate_block_height_pt(b, COL_W_PT, COL_W_EMU, pl.width, pl.height, font_cs_pt, line_mult, img_sizes)
-                for b in band.left
+            lh = _estimate_blocks_height_pt(
+                band.left,
+                container_w_dxa=col_w_dxa,
+                container_w_emu=col_w_emu,
+                page_w=pl.width,
+                page_h=pl.height,
+                sz_cs=sz_cs,
+                sz_la=sz_la,
+                line_val=line_val,
+                after_val=after_val,
+                img_scale=img_scale,
+                img_sizes=img_sizes,
+                print_w_emu=col_w_emu,
+                print_h_emu=print_h_emu,
             )
             total += max(rh, lh)
     return total
 
 
+def _style_at_scale(
+    scale: float, base_cs_pt: float, base_la_pt: float, base_line_mult: float
+) -> tuple[int, int, int, int, float]:
+    sz_cs = max(int(round(MIN_FONT_CS_PT * 2)), int(round(base_cs_pt * scale * 2)))
+    sz_la = max(int(round(MIN_FONT_LATIN_PT * 2)), int(round(base_la_pt * scale * 2)))
+    line_val = max(195, int(round(240 * base_line_mult * (0.92 if scale < 0.92 else 1.0))))
+    after_val = 20 if scale < 0.92 else 35
+    img_scale = min(1.0, max(0.42, scale))
+    return sz_cs, sz_la, line_val, after_val, img_scale
+
+
+def _fit_page_style(
+    pl: PageLayout,
+    *,
+    base_cs_pt: float,
+    base_la_pt: float,
+    base_line_mult: float,
+    available_pt: float,
+    img_sizes: dict[str, tuple[int, int]],
+    container_w_dxa: int = PRINT_W_DXA,
+    container_w_emu: int = PRINT_W_EMU,
+    print_h_emu: int = PRINT_H_EMU,
+) -> dict:
+    """Measure the page at descending scales and pick the largest that fits the printable height."""
+    attempts = 0
+    scales: list[float] = [1.0]
+    s = 1.0
+    while s - LAYOUT_SCALE_STEP >= MIN_LAYOUT_SCALE - 1e-9:
+        s = round(s - LAYOUT_SCALE_STEP, 4)
+        scales.append(s)
+
+    last_h = 0.0
+    for idx, scale in enumerate(scales):
+        attempts = idx + 1
+        sz_cs, sz_la, line_val, after_val, img_scale = _style_at_scale(
+            scale, base_cs_pt, base_la_pt, base_line_mult
+        )
+        est = _estimate_page_height_pt(
+            pl,
+            sz_cs,
+            sz_la,
+            line_val,
+            after_val,
+            img_scale,
+            img_sizes,
+            available_pt=available_pt,
+            container_w_dxa=container_w_dxa,
+            container_w_emu=container_w_emu,
+            print_h_emu=print_h_emu,
+        )
+        last_h = est
+        if est <= available_pt:
+            return {
+                "status": "fits" if scale >= 1.0 else "shrunk",
+                "scale": scale,
+                "est_height_pt": round(est, 2),
+                "available_height_pt": round(available_pt, 2),
+                "overflow_pt": 0.0,
+                "attempts": attempts,
+                "sz_cs": sz_cs,
+                "sz_la": sz_la,
+                "line_val": line_val,
+                "after_val": after_val,
+                "img_scale": img_scale,
+            }
+
+    sz_cs, sz_la, line_val, after_val, img_scale = _style_at_scale(
+        MIN_LAYOUT_SCALE, base_cs_pt, base_la_pt, base_line_mult
+    )
+    return {
+        "status": "overflow",
+        "scale": MIN_LAYOUT_SCALE,
+        "est_height_pt": round(last_h, 2),
+        "available_height_pt": round(available_pt, 2),
+        "overflow_pt": round(max(0.0, last_h - available_pt), 2),
+        "attempts": attempts,
+        "sz_cs": sz_cs,
+        "sz_la": sz_la,
+        "line_val": line_val,
+        "after_val": after_val,
+        "img_scale": img_scale,
+    }
+
+
+def _table_direction_rtl(rows: Sequence[Sequence[str]]) -> bool:
+    """Infer table visual direction from its content instead of forcing ``bidiVisual`` always.
+
+    Arabic and bilingual Arabic-English tables are RTL (especially when the header row is Arabic);
+    tables whose text is overwhelmingly Latin (e.g. Landsat band tables) stay LTR.
+    """
+    if rows:
+        hdr = " ".join(str(c) for c in rows[0])
+        h_ar, h_la = _script_counts(hdr)
+        if h_ar >= 2 and h_ar >= h_la:
+            return True
+    joined = " ".join(str(c) for row in rows for c in row)
+    ar, la = _script_counts(joined)
+    if la >= 4 and (ar == 0 or la > 3 * ar):
+        return False
+    if ar == 0 and la > 0:
+        return False
+    return True
+
+
+def _cell_rtl(text: str, table_rtl: bool) -> bool:
+    """Per-cell direction: follow the table for neutral/numeric cells, override for Latin cells."""
+    ar, la = _script_counts(text or "")
+    if la >= 2 and ar == 0:
+        return False
+    if ar >= 2 and la == 0:
+        return True
+    return table_rtl
+
+
 def _data_table_xml(b: FlowBlock, total_dxa: int, sz_cs: int, sz_latin: int) -> str:
+    model = table_from_block(b)
+    if model is not None:
+        return docx_table_xml(
+            model,
+            total_dxa,
+            lambda text, rtl, bold: _p_xml(
+                text,
+                sz_cs=sz_cs,
+                sz_latin=sz_latin,
+                rtl=rtl,
+                bold=bold,
+                jc="center",
+                after=10,
+                line=225,
+            ),
+        )
     full = table_grid(b.rows, b.spans)
     if not full:
         return ""
@@ -1155,6 +1639,8 @@ def _data_table_xml(b: FlowBlock, total_dxa: int, sz_cs: int, sz_latin: int) -> 
     edges = ("top", "left", "bottom", "right", "insideH", "insideV")
     borders = "".join(f'<w:{e} w:val="single" w:sz="4" w:space="0" w:color="888888"/>' for e in edges)
     grid_cols = f'<w:gridCol w:w="{col_w}"/>' * ncols
+    table_rtl = _table_direction_rtl(b.rows)
+    bidi_visual = "<w:bidiVisual/>" if table_rtl else ""
     trs = []
     for r_idx, row in enumerate(full):
         tcs = []
@@ -1169,7 +1655,16 @@ def _data_table_xml(b: FlowBlock, total_dxa: int, sz_cs: int, sz_latin: int) -> 
             )
             shd = '<w:shd w:val="clear" w:color="auto" w:fill="F1F5F2"/>' if r_idx == 0 else ""
             cell_txt = slot.text if slot.top else ""
-            p = _p_xml(cell_txt, sz_cs=sz_cs, sz_latin=sz_latin, bold=(r_idx == 0), jc="center", after=10, line=225)
+            p = _p_xml(
+                cell_txt,
+                sz_cs=sz_cs,
+                sz_latin=sz_latin,
+                rtl=_cell_rtl(cell_txt, table_rtl),
+                bold=(r_idx == 0),
+                jc="center",
+                after=10,
+                line=225,
+            )
             tcs.append(
                 f'<w:tc><w:tcPr><w:tcW w:w="{col_w * n}" w:type="dxa"/>{merge}{shd}'
                 f'<w:vAlign w:val="center"/></w:tcPr>{p}</w:tc>'
@@ -1177,7 +1672,7 @@ def _data_table_xml(b: FlowBlock, total_dxa: int, sz_cs: int, sz_latin: int) -> 
             c += n
         trs.append("<w:tr><w:trPr><w:cantSplit/></w:trPr>" + "".join(tcs) + "</w:tr>")
     return (
-        f'<w:tbl><w:tblPr><w:bidiVisual/><w:tblW w:w="{col_w * ncols}" w:type="dxa"/><w:jc w:val="center"/>'
+        f'<w:tbl><w:tblPr>{bidi_visual}<w:tblW w:w="{col_w * ncols}" w:type="dxa"/><w:jc w:val="center"/>'
         f'<w:tblBorders>{borders}</w:tblBorders><w:tblLayout w:type="fixed"/>'
         '<w:tblCellMar><w:top w:w="28" w:type="dxa"/><w:bottom w:w="28" w:type="dxa"/>'
         '<w:left w:w="50" w:type="dxa"/><w:right w:w="50" w:type="dxa"/></w:tblCellMar>'
@@ -1185,33 +1680,101 @@ def _data_table_xml(b: FlowBlock, total_dxa: int, sz_cs: int, sz_latin: int) -> 
     )
 
 
-def _glossary_table_xml(band: GlossaryBand) -> str:
-    """Emit a compact 1-page side-by-side 4-column (or 2-column) bilingual glossary table."""
+def _glossary_plan(band: GlossaryBand, max_height_pt: float, *, total_dxa: int = PRINT_W_DXA) -> dict:
+    """Measure glossary row wrapping with real font metrics and choose the largest fitting font."""
+    avail = max(60.0, float(max_height_pt))
     if band.left_rows:
         n_rows = max(len(band.right_rows), len(band.left_rows))
-        # Account for wrapped long terms in estimating effective visual lines so 1 glossary page NEVER spills to 2
-        eff_lines = 0
-        for idx in range(n_rows):
-            r_ar, r_en = band.right_rows[idx] if idx < len(band.right_rows) else ("", "")
-            l_ar, l_en = band.left_rows[idx] if idx < len(band.left_rows) else ("", "")
-            row_wrap = max(
-                1,
-                math.ceil(len(r_ar) / 26),
-                math.ceil(len(r_en) / 28),
-                math.ceil(len(l_ar) / 26),
-                math.ceil(len(l_en) / 28),
-            )
-            eff_lines += row_wrap
-        row_h_pt = min(14.0, max(9.2, 625.0 / max(1, eff_lines)))
-        row_h_dxa = int(row_h_pt * 20)
-        sz_cs = 19 if row_h_pt >= 13.5 else (17 if row_h_pt >= 11.8 else 15)
-        sz_la = max(12, sz_cs - 4)
-
         sep_w = 240
-        pair_w = (PRINT_W_DXA - sep_w) // 2
+        pair_w = (total_dxa - sep_w) // 2
         ar_w = int(pair_w * 0.48)
         en_w = pair_w - ar_w
         widths = [ar_w, en_w, sep_w, ar_w, en_w]
+        ar_pt = max(18.0, ar_w / 20.0 - 4.5)  # cell margins 45 twips each side
+        en_pt = max(18.0, en_w / 20.0 - 4.5)
+        chosen: dict | None = None
+        for sz_cs in (19, 18, 17, 16, 15, 14, 13):
+            sz_la = max(12, sz_cs - 4)
+            rows_plan: list[tuple[int, int, int, int, float]] = []
+            total = 0.0
+            for idx in range(n_rows):
+                r_ar, r_en = band.right_rows[idx] if idx < len(band.right_rows) else ("", "")
+                l_ar, l_en = band.left_rows[idx] if idx < len(band.left_rows) else ("", "")
+                n_ar_r = _wrapped_line_count(r_ar, ar_pt, sz_cs / 2.0, sz_la / 2.0)
+                n_en_r = _wrapped_line_count(r_en, en_pt, sz_cs / 2.0, sz_la / 2.0)
+                n_ar_l = _wrapped_line_count(l_ar, ar_pt, sz_cs / 2.0, sz_la / 2.0)
+                n_en_l = _wrapped_line_count(l_en, en_pt, sz_cs / 2.0, sz_la / 2.0)
+                h = (
+                    max(
+                        _lines_height_pt(r_ar, n_ar_r, sz_cs, sz_la, 210),
+                        _lines_height_pt(r_en, n_en_r, sz_cs, sz_la, 210),
+                        _lines_height_pt(l_ar, n_ar_l, sz_cs, sz_la, 210),
+                        _lines_height_pt(l_en, n_en_l, sz_cs, sz_la, 210),
+                    )
+                    + 1.2
+                )
+                rows_plan.append((n_ar_r, n_en_r, n_ar_l, n_en_l, h))
+                total += h
+            chosen = {
+                "two_sided": True,
+                "n_rows": n_rows,
+                "widths": widths,
+                "sz_cs": sz_cs,
+                "sz_la": sz_la,
+                "rows": rows_plan,
+                "height_pt": total,
+            }
+            if total <= avail:
+                break
+        assert chosen is not None
+        chosen["overflow_pt"] = max(0.0, chosen["height_pt"] - avail)
+        return chosen
+
+    ar_w = total_dxa // 2
+    en_w = total_dxa - ar_w
+    rows = list(band.right_rows)
+    ar_pt = max(18.0, ar_w / 20.0 - 8.0)
+    en_pt = max(18.0, en_w / 20.0 - 8.0)
+    chosen = None
+    for sz_cs in (22, 21, 20, 19, 18, 17, 16, 15, 14):
+        sz_la = max(12, sz_cs - 4)
+        rows_plan_s: list[tuple[int, int, float]] = []
+        total = 0.0
+        for ar, en in rows:
+            n_ar = _wrapped_line_count(ar, ar_pt, sz_cs / 2.0, sz_la / 2.0)
+            n_en = _wrapped_line_count(en, en_pt, sz_cs / 2.0, sz_la / 2.0)
+            h = (
+                max(
+                    _lines_height_pt(ar, n_ar, sz_cs, sz_la, 230),
+                    _lines_height_pt(en, n_en, sz_cs, sz_la, 230),
+                )
+                + 2.5
+            )
+            rows_plan_s.append((n_ar, n_en, h))
+            total += h
+        chosen = {
+            "two_sided": False,
+            "n_rows": len(rows),
+            "widths": [ar_w, en_w],
+            "sz_cs": sz_cs,
+            "sz_la": sz_la,
+            "rows": rows_plan_s,
+            "height_pt": total,
+        }
+        if total <= avail:
+            break
+    assert chosen is not None
+    chosen["overflow_pt"] = max(0.0, chosen["height_pt"] - avail)
+    return chosen
+
+
+def _glossary_table_xml(band: GlossaryBand, max_height_pt: float = PRINT_H_PT, total_dxa: int = PRINT_W_DXA) -> str:
+    """Emit a compact 1-page side-by-side 4-column (or 2-column) bilingual glossary table."""
+    plan = _glossary_plan(band, max_height_pt, total_dxa=total_dxa)
+    sz_cs = plan["sz_cs"]
+    sz_la = plan["sz_la"]
+    if plan["two_sided"]:
+        widths = plan["widths"]
         grid_cols = "".join(f'<w:gridCol w:w="{w}"/>' for w in widths)
         cell_mar = (
             '<w:tblCellMar><w:top w:w="12" w:type="dxa"/><w:bottom w:w="12" w:type="dxa"/>'
@@ -1220,13 +1783,14 @@ def _glossary_table_xml(band: GlossaryBand) -> str:
         subtle_b = '<w:bottom w:val="single" w:sz="2" w:space="0" w:color="E5E7EB"/>'
         sep_b = '<w:left w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>'
         trs = []
-        for idx in range(n_rows):
+        for idx in range(plan["n_rows"]):
             r_ar, r_en = band.right_rows[idx] if idx < len(band.right_rows) else ("", "")
             l_ar, l_en = band.left_rows[idx] if idx < len(band.left_rows) else ("", "")
-            c0 = _p_xml(r_ar, sz_cs=sz_cs, sz_latin=sz_la, rtl=True, jc="right", after=0, line=210)
+            row_h_dxa = max(200, int(math.ceil(plan["rows"][idx][4] * 20)))
+            c0 = _p_xml(r_ar, sz_cs=sz_cs, sz_latin=sz_la, rtl=True, jc="both", after=0, line=210)
             c1 = _p_xml(r_en, sz_cs=sz_cs, sz_latin=sz_la, rtl=False, jc="left", after=0, line=210)
             c2 = '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="180" w:lineRule="auto"/></w:pPr></w:p>'
-            c3 = _p_xml(l_ar, sz_cs=sz_cs, sz_latin=sz_la, rtl=True, jc="right", after=0, line=210)
+            c3 = _p_xml(l_ar, sz_cs=sz_cs, sz_latin=sz_la, rtl=True, jc="both", after=0, line=210)
             c4 = _p_xml(l_en, sz_cs=sz_cs, sz_latin=sz_la, rtl=False, jc="left", after=0, line=210)
             trs.append(
                 f'<w:tr><w:trPr><w:trHeight w:val="{row_h_dxa}" w:hRule="atLeast"/><w:cantSplit/></w:trPr>'
@@ -1243,7 +1807,7 @@ def _glossary_table_xml(band: GlossaryBand) -> str:
                 "</w:tr>"
             )
         return (
-            f'<w:tbl><w:tblPr><w:bidiVisual/><w:tblW w:w="{PRINT_W_DXA}" w:type="dxa"/><w:jc w:val="center"/>'
+            f'<w:tbl><w:tblPr><w:bidiVisual/><w:tblW w:w="{total_dxa}" w:type="dxa"/><w:jc w:val="center"/>'
             '<w:tblBorders><w:top w:val="none"/><w:left w:val="none"/><w:bottom w:val="none"/>'
             '<w:right w:val="none"/><w:insideH w:val="none"/><w:insideV w:val="none"/></w:tblBorders>'
             f'<w:tblLayout w:type="fixed"/>{cell_mar}</w:tblPr>'
@@ -1251,21 +1815,21 @@ def _glossary_table_xml(band: GlossaryBand) -> str:
         )
 
     # Single-side glossary (2 columns)
-    ar_w = PRINT_W_DXA // 2
-    en_w = PRINT_W_DXA - ar_w
+    ar_w, en_w = plan["widths"]
     subtle_b = '<w:bottom w:val="single" w:sz="4" w:space="0" w:color="E5E7EB"/>'
     trs = []
-    for ar, en in band.right_rows:
-        c0 = _p_xml(ar, sz_cs=22, sz_latin=18, rtl=True, jc="right", after=0, line=230)
-        c1 = _p_xml(en, sz_cs=22, sz_latin=18, rtl=False, jc="left", after=0, line=230)
+    for idx, (ar, en) in enumerate(band.right_rows):
+        row_h_dxa = max(200, int(math.ceil(plan["rows"][idx][2] * 20)))
+        c0 = _p_xml(ar, sz_cs=sz_cs, sz_latin=sz_la, rtl=True, jc="both", after=0, line=230)
+        c1 = _p_xml(en, sz_cs=sz_cs, sz_latin=sz_la, rtl=False, jc="left", after=0, line=230)
         trs.append(
-            f"<w:tr><w:trPr><w:cantSplit/></w:trPr>"
+            f'<w:tr><w:trPr><w:trHeight w:val="{row_h_dxa}" w:hRule="atLeast"/><w:cantSplit/></w:trPr>'
             f'<w:tc><w:tcPr><w:tcW w:w="{ar_w}" w:type="dxa"/><w:tcBorders>{subtle_b}</w:tcBorders></w:tcPr>{c0}</w:tc>'
             f'<w:tc><w:tcPr><w:tcW w:w="{en_w}" w:type="dxa"/><w:tcBorders>{subtle_b}</w:tcBorders></w:tcPr>{c1}</w:tc>'
             "</w:tr>"
         )
     return (
-        f'<w:tbl><w:tblPr><w:bidiVisual/><w:tblW w:w="{PRINT_W_DXA}" w:type="dxa"/><w:jc w:val="center"/>'
+        f'<w:tbl><w:tblPr><w:bidiVisual/><w:tblW w:w="{total_dxa}" w:type="dxa"/><w:jc w:val="center"/>'
         '<w:tblBorders><w:top w:val="none"/><w:left w:val="none"/><w:bottom w:val="none"/>'
         '<w:right w:val="none"/><w:insideH w:val="none"/><w:insideV w:val="none"/></w:tblBorders>'
         '<w:tblLayout w:type="fixed"/>'
@@ -1281,8 +1845,17 @@ def spatial_docx_bytes(
     asset_dir: str | Path,
     *,
     compress_images: bool = True,
+    fit_report: list[dict] | None = None,
+    strict_fit: bool = False,
 ) -> bytes:
-    """Build a 1-to-1 page-faithful Word (.docx) using spatial bands and adaptive per-page fit."""
+    """Build a 1-to-1 page-faithful Word (.docx) using spatial bands and measured per-page fit.
+
+    Each page is measured with real font metrics over the full printable height
+    (``PRINT_H_PT`` minus a small safety margin and optional citation-footer reserve). The largest
+    scale that fits is chosen and recorded in ``fit_report`` when provided. If a page cannot fit
+    even at :data:`MIN_LAYOUT_SCALE`, ``strict_fit=True`` raises :class:`LayoutOverflowError`;
+    otherwise the page is emitted at the minimum scale and flagged as ``overflow`` in the report.
+    """
     media: dict[str, tuple[str, bytes, str]] = {}
     img_sizes: dict[str, tuple[int, int]] = {}
     doc_id = [1]
@@ -1298,7 +1871,8 @@ def spatial_docx_bytes(
             if compress_images:
                 data, ext, size = optimize_image_bytes(raw)
             else:
-                data, ext = raw, "png"
+                data = raw
+                ext, _mime = detect_image_format(raw, src)
                 with Image.open(io.BytesIO(raw)) as im:
                     size = im.size
             img_sizes[src] = size
@@ -1329,6 +1903,8 @@ def spatial_docx_bytes(
         line_val: int,
         after_val: int,
         img_scale: float,
+        print_w_emu: int = PRINT_W_EMU,
+        print_h_emu: int = PRINT_H_EMU,
     ) -> str:
         out: list[str] = []
         for b in blks:
@@ -1341,7 +1917,7 @@ def spatial_docx_bytes(
                         sz_cs=h_cs,
                         sz_latin=h_la,
                         bold=True,
-                        jc="right",
+                        jc="both",
                         before=60,
                         after=30,
                         line=line_val,
@@ -1428,7 +2004,7 @@ def spatial_docx_bytes(
                             extra_ppr='<w:shd w:val="clear" w:color="auto" w:fill="F4F4F4"/>',
                         )
                     )
-            elif b.kind == "table" and b.rows:
+            elif b.kind == "table" and (b.rows or b.table_grid):
                 if b.caption:
                     out.append(
                         _p_xml(
@@ -1450,7 +2026,16 @@ def spatial_docx_bytes(
                 if b.kind == "ornament":
                     cx, cy = min(container_w_emu, int(px[0] * 4572)), min(int(0.4 * 914400), int(px[1] * 4572))
                 else:
-                    cx, cy = _figure_emu(b, px, page_w, page_h, container_w_emu, img_scale)
+                    cx, cy = _figure_emu(
+                        b,
+                        px,
+                        page_w,
+                        page_h,
+                        container_w_emu,
+                        img_scale,
+                        print_w_emu=print_w_emu,
+                        print_h_emu=print_h_emu,
+                    )
                 out.append(_drawing_para(rel, doc_id[0], cx, cy, b.caption))
                 doc_id[0] += 1
                 if b.caption:
@@ -1481,33 +2066,70 @@ def spatial_docx_bytes(
         '<w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>'
     )
 
+    geoms = [_page_geometry(pl) for pl in layouts]
+    mixed_geometry = len({(g["page_w_dxa"], g["page_h_dxa"]) for g in geoms}) > 1
+
     for p_idx, pl in enumerate(layouts):
+        geom = geoms[p_idx]
         has_two_col = any(isinstance(band, TwoColBand) for band in pl.bands)
         base_cs_pt = 12.0 if has_two_col else 13.5
         base_la_pt = 9.0 if has_two_col else 10.5
         base_line_mult = 1.06 if has_two_col else 1.15
+        col_w_dxa = max(1200, (geom["print_w_dxa"] - GUTTER_DXA) // 2)
+        col_w_emu = int(col_w_dxa * 635)
 
-        est_h = _estimate_page_height_pt(pl, base_cs_pt, base_line_mult, img_sizes) + 18.0
-        raw_ratio = (BUDGET_H_PT / est_h) if est_h > BUDGET_H_PT else 1.0
-        shrink = max(0.64, raw_ratio)
-
-        sz_cs = max(14, int(round(base_cs_pt * shrink * 2)))  # half-points
-        sz_la = max(12, int(round(base_la_pt * shrink * 2)))
-        line_val = max(195, int(round(240 * base_line_mult * (0.92 if shrink < 0.92 else 1.0))))
-        after_val = 20 if shrink < 0.92 else 35
-        # Gallery pages with many stacked figures (e.g. 8-10 photos) may need extra image scaling below 0.64
-        img_scale = min(1.0, max(0.42, raw_ratio * 0.96)) if raw_ratio < 1.0 else 1.0
+        cite_txt = _format_cite_label(pl.page_index, pl.printed_page)
+        available_h = geom["print_h_pt"] - LAYOUT_SAFETY_PT - (FOOTER_RESERVE_PT if cite_txt else 0.0)
+        fit = _fit_page_style(
+            pl,
+            base_cs_pt=base_cs_pt,
+            base_la_pt=base_la_pt,
+            base_line_mult=base_line_mult,
+            available_pt=available_h,
+            img_sizes=img_sizes,
+            container_w_dxa=geom["print_w_dxa"],
+            container_w_emu=geom["print_w_emu"],
+            print_h_emu=geom["print_h_emu"],
+        )
+        if fit_report is not None:
+            fit_report.append(
+                {
+                    "page_index": pl.page_index,
+                    "printed_page": pl.printed_page,
+                    "page_width_pt": round(geom["page_width_pt"], 2),
+                    "page_height_pt": round(geom["page_height_pt"], 2),
+                    "rotation": getattr(pl, "rotation", 0),
+                    **fit,
+                }
+            )
+        if fit["status"] == "overflow":
+            if strict_fit:
+                raise LayoutOverflowError(
+                    f"page {pl.page_index}: measured height {fit['est_height_pt']}pt exceeds "
+                    f"available {fit['available_height_pt']}pt at min scale {MIN_LAYOUT_SCALE}"
+                )
+            logger.warning(
+                "spatial layout page %s overflows by %.1fpt at min scale %.2f",
+                pl.page_index,
+                fit["overflow_pt"],
+                MIN_LAYOUT_SCALE,
+            )
+        sz_cs = fit["sz_cs"]
+        sz_la = fit["sz_la"]
+        line_val = fit["line_val"]
+        after_val = fit["after_val"]
+        img_scale = fit["img_scale"]
 
         # Render each spatial band in exact top-to-bottom order
         for band in pl.bands:
             if isinstance(band, GlossaryBand):
-                body_parts.append(_glossary_table_xml(band))
+                body_parts.append(_glossary_table_xml(band, available_h, total_dxa=geom["print_w_dxa"]))
             elif isinstance(band, FullBand):
                 body_parts.append(
                     render_blocks_xml(
                         band.blocks,
-                        container_w_dxa=PRINT_W_DXA,
-                        container_w_emu=PRINT_W_EMU,
+                        container_w_dxa=geom["print_w_dxa"],
+                        container_w_emu=geom["print_w_emu"],
                         page_w=pl.width,
                         page_h=pl.height,
                         sz_cs=sz_cs,
@@ -1515,13 +2137,15 @@ def spatial_docx_bytes(
                         line_val=line_val,
                         after_val=after_val,
                         img_scale=img_scale,
+                        print_w_emu=geom["print_w_emu"],
+                        print_h_emu=geom["print_h_emu"],
                     )
                 )
             else:
                 r_xml = render_blocks_xml(
                     band.right,
-                    container_w_dxa=COL_W_DXA,
-                    container_w_emu=COL_W_EMU,
+                    container_w_dxa=col_w_dxa,
+                    container_w_emu=col_w_emu,
                     page_w=pl.width,
                     page_h=pl.height,
                     sz_cs=sz_cs,
@@ -1529,11 +2153,13 @@ def spatial_docx_bytes(
                     line_val=line_val,
                     after_val=after_val,
                     img_scale=img_scale,
+                    print_w_emu=col_w_emu,
+                    print_h_emu=geom["print_h_emu"],
                 )
                 l_xml = render_blocks_xml(
                     band.left,
-                    container_w_dxa=COL_W_DXA,
-                    container_w_emu=COL_W_EMU,
+                    container_w_dxa=col_w_dxa,
+                    container_w_emu=col_w_emu,
                     page_w=pl.width,
                     page_h=pl.height,
                     sz_cs=sz_cs,
@@ -1541,27 +2167,33 @@ def spatial_docx_bytes(
                     line_val=line_val,
                     after_val=after_val,
                     img_scale=img_scale,
+                    print_w_emu=col_w_emu,
+                    print_h_emu=geom["print_h_emu"],
                 )
                 sep_cell = (
                     '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="120" w:lineRule="auto"/></w:pPr></w:p>'
                 )
                 body_parts.append(
-                    f'<w:tbl><w:tblPr><w:bidiVisual/><w:tblW w:w="{PRINT_W_DXA}" w:type="dxa"/><w:jc w:val="center"/>'
+                    f'<w:tbl><w:tblPr><w:bidiVisual/><w:tblW w:w="{geom["print_w_dxa"]}" w:type="dxa"/><w:jc w:val="center"/>'
                     f'{no_borders}<w:tblLayout w:type="fixed"/>{zero_mar}</w:tblPr>'
-                    f'<w:tblGrid><w:gridCol w:w="{COL_W_DXA}"/><w:gridCol w:w="{GUTTER_DXA}"/>'
-                    f'<w:gridCol w:w="{COL_W_DXA}"/></w:tblGrid>'
+                    f'<w:tblGrid><w:gridCol w:w="{col_w_dxa}"/><w:gridCol w:w="{GUTTER_DXA}"/>'
+                    f'<w:gridCol w:w="{col_w_dxa}"/></w:tblGrid>'
                     "<w:tr>"
-                    f'<w:tc><w:tcPr><w:tcW w:w="{COL_W_DXA}" w:type="dxa"/>'
+                    f'<w:tc><w:tcPr><w:tcW w:w="{col_w_dxa}" w:type="dxa"/>'
                     f'<w:vAlign w:val="top"/></w:tcPr>{r_xml}</w:tc>'
                     f'<w:tc><w:tcPr><w:tcW w:w="{GUTTER_DXA}" w:type="dxa"/></w:tcPr>{sep_cell}</w:tc>'
-                    f'<w:tc><w:tcPr><w:tcW w:w="{COL_W_DXA}" w:type="dxa"/>'
+                    f'<w:tc><w:tcPr><w:tcW w:w="{col_w_dxa}" w:type="dxa"/>'
                     f'<w:vAlign w:val="top"/></w:tcPr>{l_xml}</w:tc>'
                     "</w:tr></w:tbl>"
                 )
 
         # Authentic printed page number (only when present on the original page — never fabricate on cover pages!)
-        cite_txt = _format_cite_label(pl.page_index, pl.printed_page)
-        br_run = '<w:r><w:br w:type="page"/></w:r>' if p_idx + 1 < len(layouts) else ""
+        use_section_break = mixed_geometry and p_idx + 1 < len(layouts)
+        br_run = (
+            '<w:r><w:br w:type="page"/></w:r>'
+            if (p_idx + 1 < len(layouts) and not use_section_break)
+            else ""
+        )
         if cite_txt:
             body_parts.append(
                 '<w:p><w:pPr><w:bidi/><w:spacing w:before="40" w:after="0" w:line="200" w:lineRule="auto"/>'
@@ -1576,12 +2208,11 @@ def spatial_docx_bytes(
                 + br_run
                 + "</w:p>"
             )
+        if use_section_break:
+            body_parts.append(f"<w:p><w:pPr>{_sect_pr_xml(geom)}</w:pPr></w:p>")
 
-    sect_pr = (
-        f'<w:sectPr><w:pgSz w:w="{PAGE_W_DXA}" w:h="{PAGE_H_DXA}"/>'
-        f'<w:pgMar w:top="{MAR_TB_DXA}" w:right="{MAR_LR_DXA}" w:bottom="{MAR_TB_DXA}" w:left="{MAR_LR_DXA}" '
-        'w:header="360" w:footer="360" w:gutter="0"/><w:bidi/></w:sectPr>'
-    )
+    last_geom = geoms[-1] if geoms else _page_geometry(PageLayout(0, None, 0.0, 0.0, []))
+    sect_pr = _sect_pr_xml(last_geom)
     document = (
         f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document {W_NS}><w:body>'
         + "".join(body_parts)
@@ -1605,14 +2236,18 @@ def spatial_docx_bytes(
         for k, (rel, _, ext) in enumerate(media.values(), 1)
     )
     modified = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    spatial_media_exts = {ext for _, _, ext in media.values()} | {"png", "jpg"}
+    spatial_type_defaults = "".join(
+        f'<Default Extension="{ext}" ContentType="{IMAGE_MIME_BY_EXT.get(ext, "image/png")}"/>'
+        for ext in sorted(spatial_media_exts)
+    )
     files = {
         "[Content_Types].xml": (
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
             '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
             '<Default Extension="xml" ContentType="application/xml"/>'
-            '<Default Extension="png" ContentType="image/png"/>'
-            '<Default Extension="jpg" ContentType="image/jpeg"/>'
+            f"{spatial_type_defaults}"
             '<Override PartName="/word/document.xml" '
             'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
             '<Override PartName="/word/styles.xml" '
@@ -1662,7 +2297,18 @@ def write_spatial_docx(
     asset_dir: str | Path,
     *,
     compress_images: bool = True,
+    fit_report: list[dict] | None = None,
+    strict_fit: bool = False,
 ) -> list[PageLayout]:
     layouts = analyze_book_layouts(pages)
-    Path(path).write_bytes(spatial_docx_bytes(layouts, title, asset_dir, compress_images=compress_images))
+    Path(path).write_bytes(
+        spatial_docx_bytes(
+            layouts,
+            title,
+            asset_dir,
+            compress_images=compress_images,
+            fit_report=fit_report,
+            strict_fit=strict_fit,
+        )
+    )
     return layouts

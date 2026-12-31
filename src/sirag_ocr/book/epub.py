@@ -10,7 +10,7 @@ from html import escape
 from pathlib import Path
 from urllib.parse import quote
 
-from .layout_fidelity import optimize_image_bytes
+from .layout_fidelity import detect_image_format, optimize_image_bytes
 from .render import CSS
 from .toc import TocEntry, chunk_file, nav_html
 
@@ -34,18 +34,19 @@ def write_epub(
     href_rewrites: dict[str, str] = {}
 
     for name, data in sorted(assets.items()):
-        out_name, out_data, mime = name, data, "image/png"
+        out_name, out_data = name, data
         if compress_images:
             opt_data, ext, _ = optimize_image_bytes(data)
-            if ext == "jpg":
-                out_data = opt_data
-                out_name = str(Path(name).with_suffix(".jpg")).replace("\\", "/")
-                mime = "image/jpeg"
+            out_data = opt_data
+            suffix = Path(name).suffix.lower()
+            wanted = ".jpg" if ext == "jpg" else f".{ext}"
+            keep_suffix = suffix == wanted or (ext == "jpg" and suffix == ".jpeg")
+            if not keep_suffix:
+                out_name = str(Path(name).with_suffix(wanted)).replace("\\", "/")
                 old_href = escape(quote(name, safe="/._-~"), quote=True)
                 new_href = escape(quote(out_name, safe="/._-~"), quote=True)
                 href_rewrites[f"assets/{old_href}"] = f"assets/{new_href}"
-            else:
-                out_data = opt_data
+        _ext, mime = detect_image_format(out_data, out_name)
         packed_assets.append((out_name, out_data, mime))
 
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:

@@ -251,6 +251,70 @@ ARABIC_EXTRA_CHARS: tuple[str, ...] = (
     "÷",
     "±",
     "°",
+    # Scientific & mathematical symbols observed in STEM/GeoAI Arabic books (S2)
+    "∞",  # U+221E INFINITY
+    "π",  # U+03C0 GREEK SMALL LETTER PI
+    "²",  # U+00B2 SUPERSCRIPT TWO
+    "³",  # U+00B3 SUPERSCRIPT THREE
+    "≤",  # U+2264 LESS-THAN OR EQUAL TO
+    "≥",  # U+2265 GREATER-THAN OR EQUAL TO
+    "≠",  # U+2260 NOT EQUAL TO
+    "≈",  # U+2248 ALMOST EQUAL TO
+    "∑",  # U+2211 N-ARY SUMMATION
+    "√",  # U+221A SQUARE ROOT
+    "∈",  # U+2208 ELEMENT OF
+    "→",  # U+2192 RIGHTWARDS ARROW
+    "↔",  # U+2194 LEFT RIGHT ARROW
+    # Academic Greek, Calculus, Statistical, and Chemical superscript/subscript symbols (V6 Stage A4)
+    # Appended strictly AFTER index 235 so existing 236-char S3.2 weights remain an exact prefix.
+    "α",  # U+03B1 GREEK SMALL LETTER ALPHA
+    "β",  # U+03B2 GREEK SMALL LETTER BETA
+    "γ",  # U+03B3 GREEK SMALL LETTER GAMMA
+    "δ",  # U+03B4 GREEK SMALL LETTER DELTA
+    "ε",  # U+03B5 GREEK SMALL LETTER EPSILON
+    "θ",  # U+03B8 GREEK SMALL LETTER THETA
+    "λ",  # U+03BB GREEK SMALL LETTER LAMDA
+    "μ",  # U+03BC GREEK SMALL LETTER MU
+    "ρ",  # U+03C1 GREEK SMALL LETTER RHO
+    "σ",  # U+03C3 GREEK SMALL LETTER SIGMA
+    "τ",  # U+03C4 GREEK SMALL LETTER TAU
+    "φ",  # U+03C6 GREEK SMALL LETTER PHI
+    "χ",  # U+03C7 GREEK SMALL LETTER CHI
+    "ω",  # U+03C9 GREEK SMALL LETTER OMEGA
+    "Δ",  # U+0394 GREEK CAPITAL LETTER DELTA
+    "Θ",  # U+0398 GREEK CAPITAL LETTER THETA
+    "Λ",  # U+039B GREEK CAPITAL LETTER LAMDA
+    "Σ",  # U+03A3 GREEK CAPITAL LETTER SIGMA
+    "Φ",  # U+03A6 GREEK CAPITAL LETTER PHI
+    "Ω",  # U+03A9 GREEK CAPITAL LETTER OMEGA
+    "∂",  # U+2202 PARTIAL DIFFERENTIAL
+    "∇",  # U+2207 NABLA
+    "∏",  # U+220F N-ARY PRODUCT
+    "∫",  # U+222B INTEGRAL
+    "⇌",  # U+21CC RIGHTWARDS HARPOON OVER LEFTWARDS HARPOON (chemical equilibrium)
+    "↑",  # U+2191 UPWARDS ARROW
+    "↓",  # U+2193 DOWNWARDS ARROW
+    "‰",  # U+2030 PER MILLE SIGN
+    "⁰",  # U+2070 SUPERSCRIPT ZERO
+    "¹",  # U+00B9 SUPERSCRIPT ONE
+    "⁴",  # U+2074 SUPERSCRIPT FOUR
+    "⁵",  # U+2075 SUPERSCRIPT FIVE
+    "⁶",  # U+2076 SUPERSCRIPT SIX
+    "⁷",  # U+2077 SUPERSCRIPT SEVEN
+    "⁸",  # U+2078 SUPERSCRIPT EIGHT
+    "⁹",  # U+2079 SUPERSCRIPT NINE
+    "⁺",  # U+207A SUPERSCRIPT PLUS SIGN
+    "⁻",  # U+207B SUPERSCRIPT MINUS SIGN
+    "₀",  # U+2080 SUBSCRIPT ZERO
+    "₁",  # U+2081 SUBSCRIPT ONE
+    "₂",  # U+2082 SUBSCRIPT TWO
+    "₃",  # U+2083 SUBSCRIPT THREE
+    "₄",  # U+2084 SUBSCRIPT FOUR
+    "₅",  # U+2085 SUBSCRIPT FIVE
+    "₆",  # U+2086 SUBSCRIPT SIX
+    "₇",  # U+2087 SUBSCRIPT SEVEN
+    "₈",  # U+2088 SUBSCRIPT EIGHT
+    "₉",  # U+2089 SUBSCRIPT NINE
     "»",  # filtered by dedup below if already present
 )
 
@@ -283,6 +347,37 @@ WARM_START_FALLBACK: dict[str, str] = {
     "٨": "۸",
     "٩": "۹",
     "٭": "*",
+    "≤": "<",
+    "≥": ">",
+    "≠": "=",
+    "≈": "=",
+    "²": "2",
+    "³": "3",
+    "→": "←",
+    "⁰": "0",
+    "¹": "1",
+    "⁴": "4",
+    "⁵": "5",
+    "⁶": "6",
+    "⁷": "7",
+    "⁸": "8",
+    "⁹": "9",
+    "⁺": "+",
+    "⁻": "-",
+    "₀": "0",
+    "₁": "1",
+    "₂": "2",
+    "₃": "3",
+    "₄": "4",
+    "₅": "5",
+    "₆": "6",
+    "₇": "7",
+    "₈": "8",
+    "₉": "9",
+    "μ": "u",
+    "ρ": "p",
+    "ω": "w",
+    "χ": "x",
 }
 
 ARABIC_DIACRITICS_RE = re.compile(r"[\u0610-\u061a\u064b-\u065f\u0670\u06d6-\u06dc\u06df-\u06e8\u06ea-\u06ed]")

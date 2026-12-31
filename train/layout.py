@@ -31,13 +31,14 @@ import numpy as np
 import onnx
 import torch
 from PIL import Image
-from torch.utils.data import DataLoader, Dataset
+from torch.utils.data import ConcatDataset, DataLoader, Dataset, Subset
 from transformers import AutoModelForObjectDetection
 
 if str(Path(__file__).resolve().parents[1]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from sirag_ocr.book.layout_detector import TURATH_LAYOUT_LABELS  # noqa: E402
+from train.quantize import export_fp16_weights  # noqa: E402
 
 DEFAULT_BASE_MODEL = "ds4sd/docling-layout-heron"
 INPUT_SIZE = 640
@@ -198,9 +199,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--base", default=DEFAULT_BASE_MODEL, help="HF model id or local directory")
     parser.add_argument("--train-coco", type=Path, required=True)
     parser.add_argument("--train-images", type=Path, required=True)
+    parser.add_argument("--extra-train-coco", type=Path, default=None)
+    parser.add_argument("--extra-train-images", type=Path, default=None)
+    parser.add_argument("--extra-train-limit", type=int, default=0)
     parser.add_argument("--val-coco", type=Path, required=True)
     parser.add_argument("--val-images", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True, help="output FP32 layout.onnx path")
+    parser.add_argument("--export-fp16w", type=Path, default=None, help="optional compact FP16-weight ONNX path")
+    parser.add_argument("--amp", action="store_true", help="enable CUDA mixed precision")
     parser.add_argument("--epochs", type=int, default=12)
     parser.add_argument("--freeze-backbone-epochs", type=int, default=2)
     parser.add_argument("--batch-size", type=int, default=2, help="microbatch size (2 fits comfortably in 6 GB VRAM)")
@@ -213,12 +219,21 @@ def main(argv: list[str] | None = None) -> int:
     torch.manual_seed(args.seed)
     device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
 
-    train_ds = CocoLayoutDataset(args.train_coco, args.train_images, TURATH_LAYOUT_LABELS)
+    primary_ds = CocoLayoutDataset(args.train_coco, args.train_images, TURATH_LAYOUT_LABELS)
     val_ds = CocoLayoutDataset(args.val_coco, args.val_images, TURATH_LAYOUT_LABELS)
-    if len(train_ds) == 0:
+    if len(primary_ds) == 0:
         raise ValueError(f"training layout dataset is empty: {args.train_coco}")
     if len(val_ds) == 0:
         raise ValueError(f"validation layout dataset is empty: {args.val_coco}")
+    if args.extra_train_coco and args.extra_train_images:
+        extra_ds: Dataset = CocoLayoutDataset(args.extra_train_coco, args.extra_train_images, TURATH_LAYOUT_LABELS)
+        if args.extra_train_limit and len(extra_ds) > args.extra_train_limit:
+            step_stride = max(1, len(extra_ds) // args.extra_train_limit)
+            idxs = list(range(0, len(extra_ds), step_stride))[: args.extra_train_limit]
+            extra_ds = Subset(extra_ds, idxs)
+        train_ds: Dataset = ConcatDataset([primary_ds, extra_ds])
+    else:
+        train_ds = primary_ds
     train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True, collate_fn=collate_fn)
     val_loader = DataLoader(val_ds, batch_size=args.batch_size, shuffle=False, collate_fn=collate_fn)
 
@@ -234,6 +249,9 @@ def main(argv: list[str] | None = None) -> int:
     best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
     print(f"layout train={len(train_ds)}, val={len(val_ds)}, classes={len(TURATH_LAYOUT_LABELS)}, device={device}")
 
+    use_amp = bool(args.amp and device == "cuda")
+    scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
+
     for epoch in range(1, args.epochs + 1):
         t0 = time.time()
         set_backbone_frozen(model, epoch <= args.freeze_backbone_epochs)
@@ -243,17 +261,21 @@ def main(argv: list[str] | None = None) -> int:
         for step, (pixel_values, labels) in enumerate(train_loader, start=1):
             pixel_values = pixel_values.to(device)
             moved = [{k: v.to(device) for k, v in t.items()} for t in labels]
-            loss = model(pixel_values=pixel_values, labels=moved).loss
-            (loss / args.grad_accum).backward()
+            with torch.amp.autocast("cuda", enabled=use_amp):
+                loss = model(pixel_values=pixel_values, labels=moved).loss
+                scaled = loss / args.grad_accum
+            scaler.scale(scaled).backward()
             total += float(loss.item())
             if step % args.grad_accum == 0 or step == len(train_loader):
+                scaler.unscale_(optimizer)
                 torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-                optimizer.step()
+                scaler.step(optimizer)
+                scaler.update()
                 optimizer.zero_grad()
 
         val_loss = evaluate_loss(model, val_loader, device)
         avg_train = total / max(len(train_loader), 1)
-        print(f"epoch {epoch:02d}/{args.epochs} ({time.time() - t0:.1f}s): train={avg_train:.3f}, val={val_loss:.3f}")
+        print(f"epoch {epoch:02d}/{args.epochs} ({time.time() - t0:.1f}s): train={avg_train:.3f}, val={val_loss:.3f}", flush=True)
         if val_loss < best_val:
             best_val = val_loss
             best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
@@ -263,7 +285,10 @@ def main(argv: list[str] | None = None) -> int:
     ckpt_dir.mkdir(parents=True, exist_ok=True)
     model.cpu().save_pretrained(ckpt_dir)
     export_layout_onnx(model, args.out, TURATH_LAYOUT_LABELS)
-    print(f"saved {args.out} (best val loss: {best_val:.3f})")
+    print(f"saved {args.out} (best val loss: {best_val:.3f})", flush=True)
+    if args.export_fp16w is not None:
+        export_fp16_weights(args.out, args.export_fp16w, version="heron-academic-turath-20c-fp16w")
+        print(f"exported FP16w -> {args.export_fp16w} ({args.export_fp16w.stat().st_size / 1e6:.2f} MB)", flush=True)
     return 0
 
 

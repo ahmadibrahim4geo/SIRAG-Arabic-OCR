@@ -50,7 +50,7 @@ from clean_v2_pack import (  # noqa: E402
     write_split,
 )
 
-from sirag_ocr.alphabet import normalize_label  # noqa: E402
+from sirag_ocr.alphabet import normalize_label, strip_diacritics  # noqa: E402
 
 
 def sha256_file(path: Path) -> str:
@@ -86,6 +86,8 @@ def process_train_split(
     cap: int,
     skip_labels: set[str] | None = None,
     skip_cross_split: bool = False,
+    extra_block_labels: set[str] | None = None,
+    extra_block_stripped: set[str] | None = None,
 ) -> tuple[int, dict, set[str]]:
     """Filter/gate/dedupe one training split, link images, write labels; return (kept, stats, labels)."""
     rows = read_rows(src)
@@ -94,6 +96,7 @@ def process_train_split(
     stats["invalid"] = len(rows) - len(filtered)
     stats.update(fstats)
     gate_dropped = 0
+    exact_block_dropped = 0
     kept: list[tuple[str, str, str | None]] = []
     label_counts: collections.Counter[str] = collections.Counter()
     val_overlap = 0
@@ -103,6 +106,11 @@ def process_train_split(
         norm = normalize_label(text)
         if blocked and five_grams(norm) & blocked:
             gate_dropped += 1
+            continue
+        if (extra_block_labels and norm in extra_block_labels) or (
+            extra_block_stripped and strip_diacritics(norm) in extra_block_stripped
+        ):
+            exact_block_dropped += 1
             continue
         if norm in val_labels:
             val_overlap += 1
@@ -119,6 +127,7 @@ def process_train_split(
         label_counts[norm] += 1
         kept.append((name, text, base))
     stats["gate_dropped"] = gate_dropped
+    stats["exact_block_dropped"] = exact_block_dropped
     stats["val_overlap_dropped"] = val_overlap
     stats["duplicate_dropped"] = dup_skip
     stats["cross_new_split_dropped"] = cross_skip

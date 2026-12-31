@@ -17,11 +17,12 @@ from PIL import Image
 
 from ..ocr import flatten_alpha, to_luma_image
 from ._paths import _check_regular_read_target, _copy_and_hash_regular_file
+from .image_preprocess import open_image_safe, preprocess_standalone_image
 from .page import Source, _GlyphSlot
 
 DPI = 200
 MAX_SIDE = 2200  # pixels: enough for small print and diacritics, keeps big pages fast
-IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp"}
+IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp", ".heic", ".heif", ".avif"}
 
 
 @dataclass
@@ -60,8 +61,9 @@ def iter_pages(
     elif suffix in IMAGE_SUFFIXES:
         _check_regular_read_target(path)
         canonical_img = str(path.resolve(strict=False))
-        with Image.open(path) as opened:
-            img = colour_or_gray(opened)
+        opened, _open_meta = open_image_safe(path)
+        prepped, _prep_meta = preprocess_standalone_image(opened, max_side=MAX_SIDE)
+        img = colour_or_gray(prepped)
         yield PageImage(_display_stem or path.stem, img, None, image_path=canonical_img)
     else:
         raise ValueError(f"not a PDF or an image: {path}")
@@ -87,10 +89,29 @@ def _yield_pdf_pages(
             scan = _is_scan(page, width * height)
             has_text = not scan and _visible_text_char_count(page) > 20
             image = colour_or_gray(page.render(scale=scale).to_pil())
+            rotation = int(page.get_rotation()) % 360
+            try:
+                raw_crop = page.get_cropbox()
+                crop_box = tuple(float(v) for v in raw_crop) if raw_crop is not None else None
+                if crop_box is not None and (crop_box[2] <= crop_box[0] or crop_box[3] <= crop_box[1]):
+                    crop_box = None
+            except Exception:  # pragma: no cover - malformed PDF CropBox falls back to size only
+                crop_box = None
             yield PageImage(
                 f"{display_stem[:30]}_p{number:04d}",
                 image,
-                Source(canonical_pdf, number - 1, scale, has_text, scan, sha256=pdf_sha256),
+                Source(
+                    canonical_pdf,
+                    number - 1,
+                    scale,
+                    has_text,
+                    scan,
+                    sha256=pdf_sha256,
+                    width_pt=float(width),
+                    height_pt=float(height),
+                    rotation=rotation,
+                    crop_box=crop_box,
+                ),
             )
     finally:
         pdf.close()
